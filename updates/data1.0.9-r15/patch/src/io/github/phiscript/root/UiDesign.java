@@ -116,6 +116,19 @@ public final class UiDesign {
     static Drawable mark(Context c,int kind){return new Mark(c,kind);}
     private static final class Mark extends Drawable {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);final Path q=new Path();final int size,kind;
+        private ColorStateList tint;
+        @Override public void setTintList(ColorStateList colors){
+            tint=colors;
+            onStateChange(getState());
+        }
+        @Override public boolean isStateful(){return tint!=null&&tint.isStateful();}
+        @Override protected boolean onStateChange(int[] state){
+            int color=tint==null?ACCENT:tint.getColorForState(state,tint.getDefaultColor());
+            if(p.getColor()==color)return false;
+            p.setColor(color);
+            invalidateSelf();
+            return true;
+        }
         Mark(Context c,int kind){size=dp(c,22);this.kind=kind;p.setColor(ACCENT);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.7f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);setBounds(0,0,size,size);}
         public int getIntrinsicWidth(){return size;}public int getIntrinsicHeight(){return size;}
         public void draw(Canvas canvas){canvas.save();canvas.translate(getBounds().left,getBounds().top);canvas.scale(size/24f,size/24f);q.reset();

@@ -283,7 +283,85 @@ public final class PreparedTrajectory {
             }
             i=end;
         }
+        if(raw!=null && TapMod.avoids(chart))addHoldHandoffs(chart,output,cancel);
         return GesturePlan.fromPrepared(output,metrics,this);
+    }
+
+    // A moving mask can close a gap and force the old finger UP. For an isolated
+    // hold, overlap a fresh finger in the next safe gap before releasing the old
+    // one. The judge accepts any held finger in the lane. Both backends consume
+    // these ordinary archived touches without planning during playback.
+    private void addHoldHandoffs(Chart chart,List<TouchEvent> events,AtomicBoolean cancel){
+        TreeSet<Long> heads=new TreeSet<>();
+        for(Note note:chart.getNotes())if(note.getType()==1||note.getType()==3)heads.add(ContactPlanner.hit(note));
+        ContactPlanner.Occupancy fingers=new ContactPlanner.Occupancy();
+        for(TouchEvent event:events)fingers.reserve(event.getStartMs(),event.getEndMs());
+        List<TouchEvent> handoffs=new ArrayList<>();
+        int samples=sampleCount();
+        Boolean planning=TapMod.planning.get();
+        TapMod.planning.set(true);
+        try{
+            for(TouchEvent event:events){
+                if(event.getNote().getType()!=3 || event.getEndMs()-event.getStartMs()<160)continue;
+                Track track=tracks.get(event);
+                if(track.flick||track.broken[track.broken.length-1]==0)continue;
+                for(int i=48;i+48<track.x.length;i++){
+                    if(track.connected[i]!=0||!Float.isFinite(track.x[i-1]))continue;
+                    int next=i;
+                    while(next<track.x.length&&!Float.isFinite(track.x[next]))next++;
+                    if(next+48>=track.x.length)break;
+                    cancelled(cancel);
+                    int from=track.start+i-48,to=track.start+next+48;
+                    // Longer gaps may have no playable interval at all. Reserve
+                    // capacity for all ordinary heads and keep extra DOWNs clear
+                    // of click/hold judgement windows, including random delay.
+                    Long nearby=heads.ceiling((long)from-240);
+                    if(next-i<=32 && (nearby==null||nearby>from+240)
+                            && samples+to-from+1<=MAX_SAMPLES && events.size()+handoffs.size()<100000
+                            && fingers.room(from,to,ContactPlanner.LIMIT)){
+                        Point point=new Point(track.x[next],track.y[next]);
+                        if(handoffClear(chart,event.getNote(),point,from,to,cancel)){
+                            TouchEvent overlap=new TouchEvent(event.getNote(),from,to);
+                            Track stable=new Track();
+                            stable.start=from;stable.continuous=true;stable.critical=new int[]{from,to};
+                            int count=to-from+1;
+                            stable.allocate(count);
+                            Arrays.fill(stable.x,point.getX());Arrays.fill(stable.y,point.getY());
+                            Arrays.fill(stable.connected,1,count,(byte)1);
+                            for(int j=0;j<count;j++)stable.prepareAccessibility(j,horizontal,vertical);
+                            stable.index();
+                            tracks.put(overlap,stable);handoffs.add(overlap);
+                            fingers.reserve(from,to);samples+=count;
+                            next+=48;
+                        }
+                    }
+                    i=next;
+                }
+            }
+        }finally{if(planning==null)TapMod.planning.remove();else TapMod.planning.set(planning);}
+        if(!handoffs.isEmpty()){
+            events.addAll(handoffs);
+            events.sort((left, right) -> {
+                int byTime = Long.compare(left.getStartMs(), right.getStartMs());
+                return byTime != 0 ? byTime : Integer.compare(left.getNote().getId(), right.getNote().getId());
+            });
+        }
+    }
+
+    private boolean handoffClear(Chart chart,Note note,Point point,int from,int to,AtomicBoolean cancel){
+        // Recheck after clock variation using the original note geometry. A
+        // candidate safe inside a mask opening can still miss a rotating lane.
+        for(long t=from;t<=to;t++){
+            cancelled(cancel);
+            double seconds=t/1000.;
+            Point center=chart.position(note,seconds,view,false),normal=chart.judgeNormal(note,seconds,view);
+            if(center==null||normal==null)return false;
+            double length=Math.hypot(normal.getX(),normal.getY());
+            double lateral=Math.abs((point.getX()-center.getX())*normal.getY()-(point.getY()-center.getY())*normal.getX());
+            if(length<=0||!(lateral<=length*ContactPlanner.radius(view)))return false;
+        }
+        try{TapMod.segment(chart,view,point,point,from,to);return true;}
+        catch(TapMod.NoSafePoint blocked){return false;}
     }
 
     private boolean planVariation(Chart chart,ContactVariation variation,long seed,List<TouchEvent> group,

@@ -8,8 +8,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run(*args):
-    subprocess.run(list(map(str, args)), cwd=ROOT, check=True, timeout=180)
+def run(*args, timeout=180):
+    subprocess.run(list(map(str, args)), cwd=ROOT, check=True, timeout=timeout)
 
 
 def cp(*paths):

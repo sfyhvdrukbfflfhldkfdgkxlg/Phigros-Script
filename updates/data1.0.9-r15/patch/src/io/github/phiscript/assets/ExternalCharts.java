@@ -8,10 +8,12 @@ import org.json.*;import java.io.*;import java.nio.charset.StandardCharsets;impo
 /** Adapts cloud metadata and local PEZ/ZIP libraries to the existing OCR/playback pipeline. */
 public final class ExternalCharts {
     private static final String PREF="phigros_library_source";
+    private static final String FEIJIPAN="feijipan_plans";
+    private static final String FEIJIPAN_PACK="phigros_feijipan_pack_url";
     private static final int PICK=42371;
     private static final AtomicBoolean busy=new AtomicBoolean();
     private static final Map<ChartLibrary,Adapter> adapters=Collections.synchronizedMap(new WeakHashMap<ChartLibrary,Adapter>());
-    private static ChartLibrary cloud,local,previous,swordalt,drive;
+    private static ChartLibrary cloud,local,previous,swordalt,drive,feijipan;
     private static final Pattern NAME=Pattern.compile("^(.+) - (EZ|HD|IN|AT|SP) \\[[^\\]]+\\]\\.(?:json|pez|zip)$",Pattern.CASE_INSENSITIVE);
     private static final class Entry{String id,title,level,name,display;PhiraEntry local;JSONObject resource;List<String> aliases=new ArrayList<>();boolean auto=true;Entry(String i,String t,String l,String n,String d){id=i;title=t;level=l;name=n;display=d;}}
     private static final class Adapter{Context context;String share;int expectedCharts;JSONObject swordaltCatalog;PhiraLibrary imported;List<Entry> entries;List<SongCandidate> songs;Map<String,Entry> choices=new LinkedHashMap<>();}
@@ -246,6 +248,7 @@ public final class ExternalCharts {
     public static boolean ensurePhigrosSelected(Activity a){
         try{AppSettings prefs=new AppSettings(a);String source=prefs.text(PREF,"drive");if("apk".equals(source))return true;
             if("drive".equals(source))activate(a,driveLibrary(a),"drive");
+            else if(FEIJIPAN.equals(source))activate(a,feijipanLibrary(a),FEIJIPAN);
             else if("swordalt".equals(source)){if(swordalt==null)swordalt=fromSwordaltCatalog(a,SwordaltSource.saved(a));activate(a,swordalt,"swordalt");}
             else if("cloud".equals(source)){if(cloud==null)cloud=restoreCloud(a);activate(a,cloud,"cloud");}
             else if("local".equals(source)){if(local==null){PhiraLibrary saved=PhiraLibrary.Companion.restore(new Storage(a));if(saved==null)throw new IllegalStateException(tr("没有已导入的 PEZ/ZIP 谱面"));local=fromLocal(a,saved);}activate(a,local,"local");}
@@ -253,13 +256,42 @@ public final class ExternalCharts {
         }catch(Exception e){message(a,tr("Phigros 谱库未就绪"),phigrosMessage(e.getMessage()));return false;}
     }
     private static ChartLibrary driveLibrary(Context context)throws Exception{
-        if(drive==null){
-            byte[] bytes=read(context.getAssets().open(SwordaltSource.ASSET),4*1024*1024);
-            JSONObject catalog=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
-            catalog.put("phiscriptCloudPlans",1);
-            drive=fromSwordaltCatalog(context,catalog,UiDesign.words("Phigros · 预计算谱库","Phigros · Prepared chart library"));
-        }
+        if(drive==null)drive=preparedLibrary(context,"");
         return drive;
+    }
+    static ChartLibrary preparedLibrary(Context context,String feijipanPack)throws Exception{
+        byte[] bytes=read(context.getAssets().open(SwordaltSource.ASSET),4*1024*1024);
+        JSONObject catalog=new JSONObject(new String(bytes,StandardCharsets.UTF_8)).put("phiscriptCloudPlans",1);
+        if(!feijipanPack.isEmpty())catalog.put("phiscriptFeijipanPack",feijipanPack);
+        String label=feijipanPack.isEmpty()?UiDesign.words("Phigros · 预计算谱库","Phigros · Prepared chart library"):
+                UiDesign.words("小飞机 · 预计算谱库","Feijipan · Prepared chart library");
+        return fromSwordaltCatalog(context,catalog,label);
+    }
+    private static ChartLibrary feijipanLibrary(Context context)throws Exception{
+        if(feijipan==null){
+            AppSettings settings=new AppSettings(context);
+            String url=settings.text(FEIJIPAN_PACK,FeijipanSource.PLAN_SHARE_URL);
+            if(OfflineCloudPlans.SHARE_URL.equals(url)){
+                url=FeijipanSource.PLAN_SHARE_URL;
+                settings.save(FEIJIPAN_PACK,url);
+            }
+            feijipan=preparedLibrary(context,url);
+        }
+        return feijipan;
+    }
+    public static void useFeijipan(Activity a){useFeijipan(a,null);}
+    static void useFeijipan(Activity a,String newPack){
+        if(RootPanel.blocked(a))return;
+        try{
+            ChartLibrary library=newPack==null?feijipanLibrary(a):preparedLibrary(a,newPack);
+            if(newPack!=null)new AppSettings(a).save(FEIJIPAN_PACK,newPack);
+            feijipan=library;
+            commitPhigros(a,library,FEIJIPAN);
+            HomeScreen.refresh(a);
+            message(a,UiDesign.words("小飞机谱库已启用","Feijipan library enabled"),
+                UiDesign.words("确认曲目后，小飞机网盘会下载所选难度的时间轴和触点。网盘不可用时使用 GitHub 镜像，已缓存的谱面可离线演奏。",
+                    "Confirm a song to download the selected difficulty's timeline and touch points from Feijipan. If Feijipan is unavailable, the app uses the GitHub mirror. Cached charts play offline."));
+        }catch(Exception error){message(a,UiDesign.words("小飞机谱库不可用","Feijipan library unavailable"),error.getMessage());}
     }
     public static void useDrive(Activity a){
         if(RootPanel.blocked(a))return;
@@ -317,6 +349,7 @@ public final class ExternalCharts {
     public static void network(Activity a){if(RootPanel.blocked(a))return;EditText field=new EditText(a);field.setSingleLine(true);field.setHint("https://…");
         UiDesign.show(UiDesign.dialog(a,UiDesign.words("从链接导入谱面","Import from a link")).setMessage(UiDesign.words("输入小飞机谱库分享链接，或 JSON、PEZ、ZIP 谱面的 HTTPS 下载链接。","Enter a Feijipan library share link or an HTTPS download link for a JSON, PEZ or ZIP chart.")).setView(UiDesign.inputBox(a,null,field)).setPositiveButton(tr("连接"),(d,w)->{String link=field.getText().toString().trim();try{java.net.URI uri=new java.net.URI(link);if(!"https".equalsIgnoreCase(uri.getScheme()))throw new IllegalArgumentException(tr("请使用 HTTPS 链接"));
             if(SwordaltLibraryUi.openPublishedFeijipan(a,uri))return;
+            if(OfflineCloudPlans.isPublicPackUrl(uri)){useFeijipan(a,uri.toASCIIString());return;}
             if("swordalt.github.io".equalsIgnoreCase(uri.getHost())&&uri.getPath().startsWith("/phigros-chart-downloader")){SwordaltLibraryUi.open(a);}
             else if("share.feijipan.com".equalsIgnoreCase(uri.getHost())){String path=uri.getPath();if(!path.matches("/s/[A-Za-z0-9]{4,32}/?"))throw new IllegalArgumentException(tr("分享链接格式不正确"));String id=path.split("/")[2];work(a,tr("连接联网谱库"),cancel->{JSONObject j=FeijipanSource.catalog(id,cancel);ChartLibrary lib=fromCatalog(a,j);ChartDownload.check(cancel);atomic(new File(base(a),"catalog.json"),j.toString().getBytes(StandardCharsets.UTF_8));return lib;},"cloud");}
             else work(a,tr("下载并导入谱面"),cancel->{byte[] bytes=ChartDownload.get(link,64*1024*1024,cancel,null);String name=uri.getPath()==null?"chart.pez":new File(uri.getPath()).getName();File file=File.createTempFile("download-","-"+name.replaceAll("[^A-Za-z0-9._-]","_"),a.getCacheDir());try{try(FileOutputStream out=new FileOutputStream(file)){out.write(namedPackage(bytes,name));}ChartDownload.check(cancel);PhiraLibrary imported;try(PhiraImportControl.Session ignored=PhiraImportControl.begin()){imported=PhiraLibrary.Companion.importFiles(new Storage(a),Collections.singletonList(Uri.fromFile(file)),s->{RuntimeState.INSTANCE.log(phigrosMessage(s));return Unit.INSTANCE;});}return fromLocal(a,imported);}finally{file.delete();}},"local");

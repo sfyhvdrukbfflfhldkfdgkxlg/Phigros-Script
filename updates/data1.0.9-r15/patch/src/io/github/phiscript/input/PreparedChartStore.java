@@ -102,7 +102,7 @@ public final class PreparedChartStore {
     // independently of the signed Phigros cloud archives and their device caches.
     private static File playbackFile(Context context,String fingerprint,GestureProfile profile,Geometry geometry,boolean phira)throws IOException{
         String geometryKey=key(profile,geometry.viewport,geometry.bounds);
-        if(phira)geometryKey=digest(("phira-contacts-v7|"+geometryKey).getBytes(StandardCharsets.UTF_8));
+        if(phira)geometryKey=digest(("phira-contacts-v10|"+geometryKey).getBytes(StandardCharsets.UTF_8));
         return file(context,fingerprint+"."+geometryKey+".ptg");
     }
     private static GesturePlan restore(File target,String fingerprint,Chart chart,GestureProfile profile,Viewport view,TouchBounds bounds)throws IOException{

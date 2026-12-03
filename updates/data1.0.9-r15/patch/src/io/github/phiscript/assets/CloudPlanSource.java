@@ -20,7 +20,9 @@ final class CloudPlanSource {
     static final String INDEX="phigros-cloud-plans-v1.json";
     private static JSONObject manifest;
     private static String indexDigest;
+    private static int indexBytes;
     private static volatile long driveUnavailableUntil;
+    private static volatile long feijipanUnavailableUntil;
 
     private CloudPlanSource(){}
 
@@ -37,14 +39,18 @@ final class CloudPlanSource {
             JSONObject result=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
             if(result.getInt("version")!=1)throw new IOException(words("云端谱库版本不支持","Unsupported cloud chart index"));
             result.getJSONObject("entries");result.getJSONArray("shards");
-            indexDigest=PreparedChartStore.digest(bytes);manifest=result;
+            indexDigest=PreparedChartStore.digest(bytes);indexBytes=bytes.length;manifest=result;
             return result;
         }
     }
     static synchronized String indexHash(Context context)throws Exception{index(context);return indexDigest;}
 
-    static Chart load(Context context,JSONObject entry,AtomicBoolean cancel)throws Exception{
+    static Chart load(Context context,JSONObject entry,String feijipanPack,AtomicBoolean cancel)throws Exception{
         ChartDownload.check(cancel);
+        boolean publicShards=FeijipanSource.PLAN_SHARE_URL.equals(feijipanPack);
+        if(!feijipanPack.isEmpty()&&!publicShards&&!OfflineCloudPlans.SHARE_URL.equals(feijipanPack)
+                &&!OfflineCloudPlans.isPublicPackUrl(new java.net.URI(feijipanPack)))
+            throw new IOException(words("小飞机触点直链无效","Invalid Feijipan touch pack link"));
         JSONObject index=index(context);
         JSONObject plan=index.getJSONObject("entries").optJSONObject(entry.getString("sha1"));
         if(plan==null)throw new IOException(words("这张谱面没有对应的云端触点，请在 Swordalt 谱库准备谱面。",
@@ -72,8 +78,25 @@ final class CloudPlanSource {
         }
         RuntimeState.INSTANCE.log((bytes==null?words("下载演奏时间轴与触点：","Downloading timeline and touches: "):
                 words("读取离线时间轴与触点：","Reading offline timeline and touches: "))+entry.getString("title")+" / "+entry.getString("difficulty"));
+        if(bytes==null&&!feijipanPack.isEmpty()){
+            long retry=feijipanUnavailableUntil;
+            if(!publicShards||retry==0||System.nanoTime()-retry>=0){
+                try{
+                    byte[] member=publicShards?FeijipanSource.planRange(number,offset,length,shard.getLong("bytes"),cancel)
+                        :OfflineCloudPlans.readSharedRange(feijipanPack,indexDigest,indexBytes,index.getJSONArray("shards"),number,offset,length,cancel);
+                    verifyMember(member,sha);
+                    bytes=member;
+                    RuntimeState.INSTANCE.log(words("已从小飞机网盘读取该难度的触点。","Loaded this difficulty's touch data from Feijipan."));
+                }catch(IOException unavailable){
+                    ChartDownload.check(cancel);
+                    RuntimeState.INSTANCE.log(words("小飞机网盘读取失败：","Feijipan read failed: ")+unavailable.getMessage());
+                    if(publicShards)feijipanUnavailableUntil=System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
+                }
+            }
+            if(bytes==null)RuntimeState.INSTANCE.log(words("小飞机网盘未提供可用的触点分段，正在从 GitHub 镜像下载该难度。","Feijipan did not provide a usable chart range. Downloading this difficulty from the GitHub mirror."));
+        }
         long retryAfter=driveUnavailableUntil;
-        if(bytes==null&&id.matches("[a-zA-Z0-9_-]{10,128}")&&(retryAfter==0||System.nanoTime()-retryAfter>=0)){
+        if(bytes==null&&feijipanPack.isEmpty()&&id.matches("[a-zA-Z0-9_-]{10,128}")&&(retryAfter==0||System.nanoTime()-retryAfter>=0)){
             try{
                 bytes=download("https://drive.usercontent.google.com/download?export=download&confirm=t&id="+id,offset,length,sha,cancel);
             }catch(IOException failure){
@@ -92,7 +115,10 @@ final class CloudPlanSource {
 
     private static byte[] download(String url,long offset,int length,String sha,AtomicBoolean cancel)throws IOException{
         byte[] bytes=ChartDownload.range(url,offset,length,cancel);
-        if(!PreparedChartStore.digest(bytes).equals(sha))throw new IOException(words("云端触点分段校验失败","Cloud touch archive checksum mismatch"));
+        verifyMember(bytes,sha);
         return bytes;
+    }
+    private static void verifyMember(byte[] bytes,String sha)throws IOException{
+        if(!PreparedChartStore.digest(bytes).equals(sha))throw new IOException(words("云端触点分段校验失败","Cloud touch archive checksum mismatch"));
     }
 }

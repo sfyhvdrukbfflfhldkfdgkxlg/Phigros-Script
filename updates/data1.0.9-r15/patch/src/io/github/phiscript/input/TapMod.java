@@ -175,8 +175,10 @@ public final class TapMod {
         // A FLICK's planned endpoints already encode its direction and distance. Keep
         // these endpoints during preparation; its origin was chosen before building the swipe.
         boolean style=preferInterior && avoids(c);
+        boolean holdAnchor=pureHold && style && previous!=null;
         boolean center=style && BlockAreaSet.largeCoverage(c,v,time);
-        if(originalClear && !center && (!style || !BlockAreaSet.nearNoise(c,v,start,time)))return start;
+        if(originalClear && (!holdAnchor || !center && Math.hypot(start.getX()-previous.getX(),start.getY()-previous.getY())<=v.getHeight()*.09)
+                && !center && (!style || !BlockAreaSet.nearNoise(c,v,start,time)))return start;
         Point d=normal(c,n,time,v);
         float nx=d.getX(),ny=d.getY();
         double max=v.getHeight()*escape/1000.0, radius=ContactPlanner.radius(v);
@@ -215,29 +217,41 @@ public final class TapMod {
                 double right=hi>=span[1]-.001?hi:Math.max(mid,hi-inset);
                 double target=center?mid:Math.max(left,Math.min(0,right));
                 double projection=previous==null?0:(previous.getX()-origin.getX())*nx+(previous.getY()-origin.getY())*ny;
+                double holdProjection=Math.max(left,Math.min(projection,right));
+                boolean smoothTarget=holdAnchor && !center && Math.abs(target-holdProjection)<=v.getHeight()*.09;
                 // If the styled point is unreachable during approach, also try the closest
                 // interior point and the previous finger's projection before giving up.
                 double hardInset=Math.min(2,(hi-lo)*.5);
-                double[] candidates={target,Math.max(lo+hardInset,Math.min(projection,hi-hardInset)),
-                        Math.max(lo+hardInset,Math.min(0,hi-hardInset))};
+                double[] candidates=holdAnchor && !smoothTarget
+                        ? new double[]{holdProjection,target,Math.max(lo+hardInset,Math.min(projection,hi-hardInset)),
+                                Math.max(lo+hardInset,Math.min(0,hi-hardInset))}
+                        : new double[]{target,Math.max(lo+hardInset,Math.min(projection,hi-hardInset)),
+                                Math.max(lo+hardInset,Math.min(0,hi-hardInset))};
                 for(int attempt=0;attempt<candidates.length;attempt++){
                     double k=candidates[attempt];
-                    if(attempt>0 && (k==target || attempt==2 && k==candidates[1]))continue;
+                    boolean duplicate=false;
+                    for(int earlier=0;earlier<attempt;earlier++)if(k==candidates[earlier]){duplicate=true;break;}
+                    if(duplicate)continue;
                     Point point=at(bounds,origin,nx,ny,k);
-                    boolean interior=(!style || !BlockAreaSet.nearNoise(c,v,point,time)) && (!center || attempt==0);
-                    // A centered narrow gap remains preferable to its edge even when the soft margin cannot fit.
-                    if(center && attempt==0 && hi-lo<2*inset)interior=true;
-                    double distance=k*k+shift*shift;
+                    boolean narrowCenter=center && k==mid && hi-lo<2*inset;
+                    // Active continuous holds preserve interior projections across largeCoverage flips
+                    // instead of jumping across open safe corridors to mid or raw edges.
+                    boolean interior=holdAnchor
+                            ? (!BlockAreaSet.nearNoise(c,v,point,time) || narrowCenter)
+                            : ((!style || !BlockAreaSet.nearNoise(c,v,point,time)) && (!center || attempt==0) || narrowCenter);
+                    double dxp=holdAnchor && !smoothTarget?point.getX()-previous.getX():k;
+                    double dyp=holdAnchor && !smoothTarget?point.getY()-previous.getY():shift;
+                    double distance=dxp*dxp+dyp*dyp;
                     if(best!=null && (preferred && !interior || preferred==interior && distance>=nearest))continue;
                     if(clearAt(c,v,point,time,timing,deadline)&&connects(c,v,previous,point,previousMs,time,deadline)){
                         best=point;nearest=distance;preferred=interior;
                     }
                 }
             }
-            if(lane==0 && preferred)return best;
+            if(lane==0 && preferred && (!holdAnchor || Math.hypot(best.getX()-previous.getX(),best.getY()-previous.getY())<=Math.max(16,v.getHeight()*.09)))return best;
             // The finite lateral grid can miss a narrow vertical opening altogether.
             // Try actual gap centers across the judgement band at this note's position.
-            if(lane==0 && center){
+            if(lane==0 && center && !preferred){
                 double width=Math.min(max,radius);
                 double[] band={Math.max(-width,-radius-clipping),Math.min(width,radius-clipping)};
                 if(BlockAreaSet.clip(start.getX(),ny,bounds.left,bounds.right,band)

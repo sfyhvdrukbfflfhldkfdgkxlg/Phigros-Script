@@ -54,6 +54,9 @@ public final class PublishedCloudSmoke {
                 catalog = new JSONObject(new String(ExternalCharts.read(stream, 4 * 1024 * 1024), StandardCharsets.UTF_8));
             }
             catalog.put("phiscriptCloudPlans", 1);
+            boolean feijipan=args.length>1&&"feijipan".equals(args[1]);
+            boolean fallback=args.length>1&&"feijipan-fallback".equals(args[1]);
+            if(feijipan||fallback)catalog.put("phiscriptFeijipanPack",args[2]);
             ChartLibrary library = ExternalCharts.fromSwordaltCatalog(context, catalog);
             String id = ExternalCharts.hash("DesultorySignals.technoplanet.0/AT.json");
             ChartLocation selected = null;
@@ -67,6 +70,13 @@ public final class PublishedCloudSmoke {
                 if (chart.getNotes().size() != 2026 || BlockAreaSet.count(chart) != 160)
                     throw new AssertionError("Incomplete published timeline or noise geometry");
                 if (pass == 0) {
+                    if(feijipan||fallback){
+                        String log=io.github.phiscript.RuntimeState.logs.toString();
+                        if(feijipan&&(!log.contains("已从小飞机网盘读取")&&!log.contains("Loaded this difficulty's touch data from Feijipan")||log.contains("GitHub")))
+                            throw new AssertionError("Expected verified Feijipan shard without a mirror: "+log);
+                        if(fallback&&!log.contains("GitHub"))throw new AssertionError("Expected GitHub fallback: "+log);
+                        System.out.println("Cold fetch log: "+log);
+                    }
                     GesturePlan.clearPrepared();
                     URL.setURLStreamHandlerFactory(protocol -> new URLStreamHandler() {
                         @Override protected URLConnection openConnection(URL url) {
@@ -75,7 +85,7 @@ public final class PublishedCloudSmoke {
                     });
                 }
             }
-            System.out.println("PASS published cloud chart: 2026 notes and 160 noise areas; cold download and offline cache reopen");
+            System.out.println("PASS "+(feijipan?"Feijipan public shards":fallback?"Feijipan failure to GitHub mirror":"Google Drive with public mirror")+": 2026 notes, 160 noise areas, cold download and offline cache reopen");
         }
     }
 }

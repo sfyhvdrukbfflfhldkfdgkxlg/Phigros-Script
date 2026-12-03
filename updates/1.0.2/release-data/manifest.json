@@ -1,0 +1,70 @@
+{
+  "version": "1.0.2",
+  "version_code": 11010,
+  "base_sha256": "d7d38b37f3ba821261c5c9917366c5600d7432c5836a1b8fb4e2b27bba58c5b8",
+  "patch_tree": "d3031e8db173c2063ba8c1ea65ba886cc6b40b90",
+  "assets": {
+    "PhigrosScript_1.0.2.apk": {
+      "size": 48751067,
+      "sha256": "1b8fefae586e27c19311e6f3015f4d0bb3490ae62650772ed450be7ef4539594"
+    },
+    "PhigrosScript_1.0.2_Source.zip": {
+      "size": 1573696,
+      "sha256": "062b35001ad5f0858694a446d06eca736a304409f6dd30e81af729323e71f5ad"
+    }
+  },
+  "parts": [
+    {
+      "size": 196608,
+      "sha256": "c1d4f544905592c4fd3559e596f325803d84c7aca4e9f64b7e9210fe63dfc17c"
+    },
+    {
+      "size": 196608,
+      "sha256": "e425bff35d2b3811b94345779af6eac0c8412b8e6804cbcf23dc0b4b85b630bb"
+    },
+    {
+      "size": 196608,
+      "sha256": "9be099bfa680caf9ed953f6c0dd7d7032f5fe4b3564698062d5d37929c106c61"
+    },
+    {
+      "size": 196608,
+      "sha256": "2e362b7e6bb8e3cc392645fcc07be5e4967278e2ba6a12b520a4b3130e4e1e84"
+    },
+    {
+      "size": 196608,
+      "sha256": "6ef58726d0b219d72b7cd402ece90f0a845da66e9033ad7e0e1b6a3383058a2a"
+    },
+    {
+      "size": 196608,
+      "sha256": "f054a3944f673ba262477a3ff715b3f63c693d4b2df6cfb196af2a2bc6503ebb"
+    },
+    {
+      "size": 196608,
+      "sha256": "6f1da06ea1eab5afe2fe51b2529445ce69c675375d1aa12e6e31e8800f3e103f"
+    },
+    {
+      "size": 196608,
+      "sha256": "13772fba72a40b516497ad638bddbf59440a60600310338d85a4b6e0ce5db561"
+    },
+    {
+      "size": 196608,
+      "sha256": "7b34d5d19a6b064e57dee7e5b4458477cee6d4bd0586df2cecf23832efc62fad"
+    },
+    {
+      "size": 196608,
+      "sha256": "2f52fbb5773388e66e0a52cbbd0fc1da3dfbcb6de1db2199505149f678c70636"
+    },
+    {
+      "size": 196608,
+      "sha256": "3f0f1e1055d9a6f81430632155edb78740c9c23d0b664bdbd1e1df2b0b1ee6c1"
+    },
+    {
+      "size": 196608,
+      "sha256": "9bbbd5f0d941b5c1449d37eadb860cedf5c516fec22e2881154a90a701dbeedb"
+    },
+    {
+      "size": 170366,
+      "sha256": "ee725b340c1c14137324ba1e124a7131562ae9d1f1de6da0b7a49b5c9047aed2"
+    }
+  ]
+}

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent / "data1_1_1"))
 from publish import REPO, api, check_assets
 from restore import manifest_at, metadata, require, restore
 
-VERSIONS = {"data1.1.3": 11005, "data1.1.3-r2": 11006, "data1.1.3-r3": 11007, "1.0.0": 11008, "1.0.1": 11009}
+VERSIONS = {"data1.1.3": 11005, "data1.1.3-r2": 11006, "data1.1.3-r3": 11007, "1.0.0": 11008, "1.0.1": 11009, "1.0.2": 11010}
 TAG = sys.argv[3] if len(sys.argv) > 3 else "data1.1.3"
 CODE = VERSIONS[TAG]
 DATA = Path("updates") / TAG / "release-data"
@@ -101,6 +101,17 @@ def publish(dist, baseline):
         assets.update(stage_r3_shard(dist))
     if TAG == "1.0.0":
         assets.update(stage_drive_mirrors(dist))
+    if TAG == "1.0.2":
+        evidence = {
+            "Desultory_Signals_AT18_AP.ppr": "627600411afb02507956f9a1c4314413b59cb26d2e694ebcc427a755a2ac4e96",
+            "Desultory_Signals_AT18_AP.png": "cb53e523e8b3f416f84e701a50d117b8aedc711570bcf2152c975d914925caec",
+        }
+        for name, digest in evidence.items():
+            raw = (DATA.parent / "evidence" / name).read_bytes()
+            info = metadata(raw)
+            require(info["sha256"] == digest, f"AP evidence checksum mismatch for {name}")
+            (dist / name).write_bytes(raw)
+            assets[name] = info
     sums = "".join(f"{assets[name]['sha256']}  {name}\n" for name in sorted(assets)).encode("ascii")
     (dist / "SHA256SUMS.txt").write_bytes(sums)
     assets["SHA256SUMS.txt"] = metadata(sums)
@@ -129,7 +140,7 @@ def publish(dist, baseline):
         api("PATCH", endpoint, body={"draft": False, "make_latest": "true", "body": notes})
     latest = api("GET", "releases/latest")
     previous = {"data1.1.3-r2": "data1.1.3", "data1.1.3-r3": "data1.1.3-r2",
-                "1.0.0": "data1.1.3-r3", "1.0.1": "1.0.0"}.get(TAG)
+                "1.0.0": "data1.1.3-r3", "1.0.1": "1.0.0", "1.0.2": "1.0.1"}.get(TAG)
     if latest["id"] != release["id"] and latest["tag_name"] == previous:
         # Resume if the release became public before GitHub marked it latest.
         public = api("GET", endpoint)

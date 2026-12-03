@@ -227,7 +227,7 @@ public final class ChartMultiTouchPlayer {
                     GestureBatch<TouchEvent> taps=noiseTapChord(newHeads,plan,chart,viewport,safety,screen,timing,next);
                     if(taps!=null){
                         long sent=SystemClock.uptimeMillis();
-                        for(TouchEvent e:newHeads)maxLate=Math.max(maxLate,timing.chartAt(sent+taps.startOffset(e))-Math.round(e.getNote().getTimeSeconds()*1000));
+                        for(TouchEvent e:newHeads)maxLate=Math.max(maxLate,timing.chartAt(sent+taps.startOffset(e))-e.getStartMs());
                         channel.send(taps);
                         continue;
                     }
@@ -255,7 +255,7 @@ public final class ChartMultiTouchPlayer {
                                 GestureBatch<TouchEvent> shot=new GestureBatch<>();
                                 shot.add(tap,null,GestureChannel.path(p.getX(),p.getY(),p.getX(),p.getY()),down-ready,release-ready,false,p.getX(),p.getY());
                                 long submitted=SystemClock.uptimeMillis();shot.rebase(submitted-ready);
-                                maxLate=Math.max(maxLate,timing.chartAt(submitted+shot.startOffset(tap))-Math.round(tap.getNote().getTimeSeconds()*1000));
+                                maxLate=Math.max(maxLate,timing.chartAt(submitted+shot.startOffset(tap))-tap.getStartMs());
                                 channel.send(shot);
                                 if(moved[0]&&!warned){status.invoke(tr("部分音符已移入可触控区域，避免系统边缘手势；边缘音符可能无法命中"));warned=true;}
                                 continue;
@@ -388,7 +388,7 @@ public final class ChartMultiTouchPlayer {
                 }
                 for(TouchEvent head:newHeads)if(head.getNote().getType()==1||head.getNote().getType()==3){
                     long offset=batch.startOffset(head);
-                    if(offset>=0)maxLate=Math.max(maxLate,timing.chartAt(submitted+offset)-Math.round(head.getNote().getTimeSeconds()*1000));
+                    if(offset>=0)maxLate=Math.max(maxLate,timing.chartAt(submitted+offset)-head.getStartMs());
                 }
                 // If waiting is interrupted, the just-submitted continuation is
                 // the most recent candidate to lift, not its stale predecessor.

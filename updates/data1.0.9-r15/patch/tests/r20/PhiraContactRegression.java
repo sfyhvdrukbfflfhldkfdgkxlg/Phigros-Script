@@ -75,7 +75,74 @@ public final class PhiraContactRegression {
         }
     }
 
-    public static void main(String[] args){
+    /** November 30 AT18 replay. These checks address its two lost holds, one
+     * missed tap and one tap taken early by a drag DOWN, after a cache reload. */
+    private static void replayCrossings(String filename)throws Exception{
+        byte[] bytes=java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(filename));
+        Chart chart=io.github.phiscript.assets.SharedChartImport.parseJson(new String(bytes,java.nio.charset.StandardCharsets.UTF_8));
+        require(chart.getNotes().size()==2026 && io.github.phiscript.engine.BlockAreaSet.count(chart)==160,
+                "expected Desultory Signals AT Lv.18");
+        Viewport view=new Viewport(304,0,2560,1440);
+        TouchBounds bounds=new TouchBounds(304,48,2863,1375);
+        GestureProfile profile=GestureProfile.read(null);
+        GesturePlan prepared=GesturePlan.prepareForImport(chart,profile,view,bounds,null);
+        String fingerprint=PreparedChartStore.digest(bytes);
+        byte[] archive=prepared.encodePrepared(fingerprint);
+        GesturePlan loaded=GesturePlan.decodePrepared(chart,profile,view,bounds,archive,fingerprint);
+        int holds=0;
+        for(TouchEvent event:loaded.events){
+            Note n=event.getNote();
+            long hit=ContactPlanner.hit(n);
+            if(n.getType()==3 && hit==84208 && event.getStartMs()<85000){
+                holds++;
+                // The recording had no contact from 87.405 to 87.441. At every
+                // millisecond, require a safe contact whose own path is connected
+                // across a whole 16-ms input frame, with room to either side.
+                for(long t=87395;t<=87460;t++){
+                    boolean supported=false;
+                    for(TouchEvent candidate:loaded.events){
+                        if(candidate.getNote()!=n || candidate.getStartMs()>t-8 || candidate.getEndMs()<t+8)continue;
+                        try{
+                            Point before=loaded.preparedPoint(candidate,t-8,null,t-8);
+                            Point after=loaded.preparedPoint(candidate,t+8,before,t-8);
+                            TapMod.segment(chart,view,before,after,t-8,t+8);
+                            supported=true;break;
+                        }catch(TapMod.NoSafePoint blocked){/* Another finger may already support this hold. */}
+                    }
+                    require(supported,"unsupported sustained contact after reload at "+t+" for "+n.getId());
+                }
+            }
+        }
+        require(holds==2,"expected a pair of complete holds");
+        int taps=0,drags=0;
+        for(TouchEvent event:loaded.events){
+            Note n=event.getNote();long hit=ContactPlanner.hit(n);
+            if(n.getType()==1 && hit==79604){
+                Point p=loaded.preparedPoint(event,event.getStartMs(),null,event.getStartMs());
+                require(distance(chart,n,p,event.getStartMs(),view)<view.getHeight()*.19,
+                        "shared drag DOWN outside the Phigros tap lane");
+                taps++;
+            }
+            if(n.getType()==2 && hit==80124){
+                Point p=loaded.preparedPoint(event,event.getStartMs(),null,event.getStartMs());
+                for(Note future:chart.getNotes())if(future.getType()==1&&ContactPlanner.hit(future)==80198){
+                    require(distance(chart,future,p,event.getStartMs(),view)>view.getWidth()*.119,
+                            "the drag DOWN could score the next tap early");
+                    drags++;
+                }
+            }
+        }
+        require(taps==1&&drags==1,"replay-indexed tap or drag missing");
+        System.out.println("PASS AT18 replay crossings, overlapping holds and serialized playback coordinates");
+    }
+
+    private static double distance(Chart chart,Note n,Point p,long t,Viewport view){
+        Point center=chart.position(n,t/1000.,view,false),normal=chart.judgeNormal(n,t/1000.,view);
+        return Math.abs((p.getX()-center.getX())*normal.getY()-(p.getY()-center.getY())*normal.getX())
+                /Math.hypot(normal.getX(),normal.getY());
+    }
+
+    public static void main(String[] args)throws Exception{
         Note tap=note(0,1,.2,.2),hold=note(1,3,1,1.8),stack=note(2,3,1.2,1.5);
         Note drag=note(3,2,3,3),flick=note(4,4,5,5);
         Chart chart=Chart.Companion.fromNative$app_debug(Arrays.asList(tap,hold,stack,drag,flick),0,
@@ -110,6 +177,7 @@ public final class PhiraContactRegression {
                 }
             }else throw new AssertionError("original note identity was lost");
         }
+        if(args.length==1)replayCrossings(args[0]);
         crossingDrag();
         threeHeads();
         stableHolds();

@@ -162,19 +162,95 @@ public final class PointerReplayRegression {
         Chart chart=ContactRegression.chart(new JSONArray(),Collections.singletonList(
             ContactRegression.n(1,4,.5,.5,.5,0)));
         Trace trace=play(chart,root,440,560);
+        verifyFreshFlickTrace(trace,500);
+        System.out.println("root="+root+" isolated red: retained DOWN, actual MOVE, release");
+    }
+
+    static void verifyFreshFlickTrace(Trace trace,long hitMs) {
         if(trace.newDowns!=1 || trace.peak()!=1 || trace.samples.isEmpty())
             throw new AssertionError("A fresh red note did not use exactly one finger");
-        Sample first=trace.samples.get(0);
-        boolean settled=false,moved=false,tail=false;
-        for(Sample s:trace.samples){
-            double d=Math.hypot(s.x-first.x,s.y-first.y);
-            if(s.time>=first.time+6 && s.time<=475 && d<2)settled=true;
-            if(s.time>=476 && s.time<=535 && d>=VIEW.getHeight()*.05)moved=true;
-            if(s.time>=534 && d>=VIEW.getHeight()*.08)tail=true;
+        List<Sample> samples=new ArrayList<>(trace.samples);
+        samples.sort(Comparator.comparingLong(s->s.time));
+        Sample first=samples.get(0);
+        // Require uninterrupted stationary dwell right after actual DOWN (no early excursion+return).
+        int dwellEnd=0;
+        while(dwellEnd+1<samples.size()
+                && Math.hypot(samples.get(dwellEnd+1).x-first.x,samples.get(dwellEnd+1).y-first.y)<2){
+            dwellEnd++;
         }
-        if(!settled || !moved || !tail)
-            throw new AssertionError("Red contact lost its DOWN, MOVE, or retained tail: "+root+" "+settled+"/"+moved+"/"+tail);
-        System.out.println("root="+root+" isolated red: retained DOWN, actual MOVE, release");
+        Sample settled=samples.get(dwellEnd);
+        long dwellMs=settled.time-first.time;
+        if(dwellMs<12 || settled.time<hitMs-35 || settled.time>hitMs+5)
+            throw new AssertionError("Red contact lost continuous DOWN dwell before window: dwell="+dwellMs+" start="+settled.time);
+
+        long windowStart=Math.max(settled.time,hitMs-30),windowEnd=hitMs+35;
+        double windowStartDisp=Double.NaN,windowEndDisp=0,maxDisp=0;
+        for(int i=dwellEnd;i<samples.size();i++){
+            Sample s=samples.get(i);
+            double d=Math.hypot(s.x-first.x,s.y-first.y);
+            if(i>dwellEnd && d+2<maxDisp)
+                throw new AssertionError("Red swipe moved backward toward DOWN at t="+s.time+": "+d+" < "+maxDisp);
+            maxDisp=Math.max(maxDisp,d);
+            if(s.time<windowStart || s.time>windowEnd)continue;
+            if(Double.isNaN(windowStartDisp))windowStartDisp=d;
+            windowEndDisp=Math.max(windowEndDisp,d);
+        }
+        double windowDisp=Double.isNaN(windowStartDisp)?0:windowEndDisp-windowStartDisp;
+        if(windowDisp<VIEW.getHeight()*.05)
+            throw new AssertionError("Insufficient red displacement inside judgement window: "+windowDisp);
+
+        Sample last=samples.get(samples.size()-1);
+        double finalDist=Math.hypot(last.x-first.x,last.y-first.y);
+        if(finalDist<VIEW.getHeight()*.08)
+            throw new AssertionError("Red swipe lost endpoint displacement before release: "+finalDist);
+        int tailStart=samples.size()-1;
+        while(tailStart>dwellEnd
+                && Math.hypot(samples.get(tailStart-1).x-last.x,samples.get(tailStart-1).y-last.y)<2){
+            tailStart--;
+        }
+        long tailMs=last.time-samples.get(tailStart).time;
+        if(tailMs<6)
+            throw new AssertionError("Red contact released without endpoint tail dwell: tail="+tailMs);
+    }
+
+    private static Trace syntheticFlickTrace(long[] times,float[] dy) {
+        Trace trace=new Trace(440,560);
+        trace.newDowns=1;
+        trace.changes.add(new long[]{times[0],1});
+        trace.changes.add(new long[]{times[times.length-1],-1});
+        for(int i=0;i<times.length;i++)trace.sample(times[i],500,164.25f+dy[i]);
+        return trace;
+    }
+
+    private static void rejectSyntheticFlick(String name,Trace trace) {
+        boolean rejected=false;
+        try{verifyFreshFlickTrace(trace,500);}
+        catch(AssertionError expected){rejected=true;}
+        if(!rejected)throw new AssertionError("Negative fresh-flick case was accepted: "+name);
+    }
+
+    static void freshFlickNegativeCases() {
+        // 1. Immediate movement right after DOWN (zero initial settle dwell).
+        rejectSyntheticFlick("immediate-swipe",syntheticFlickTrace(
+            new long[]{468,472,485,500,515,525,535},
+            new float[]{0,6,22,40,56,66,66}));
+        // 2. Released immediately at stroke end without endpoint tail dwell.
+        rejectSyntheticFlick("no-tail-dwell",syntheticFlickTrace(
+            new long[]{468,477,486,496,510,520,530},
+            new float[]{0,0,0,15,38,55,66}));
+        // 3. Moved away one frame early during settle and returned before sliding.
+        rejectSyntheticFlick("early-excursion-return",syntheticFlickTrace(
+            new long[]{468,474,482,486,498,512,526,535},
+            new float[]{0,12,0,0,22,45,66,66}));
+        // 4. Moved out during window then snapped back before finishing.
+        rejectSyntheticFlick("mid-swipe-snapback",syntheticFlickTrace(
+            new long[]{468,477,486,495,505,522,532,540},
+            new float[]{0,0,0,42,4,66,66,66}));
+        // 5. Finished swipe completely before target judgement window opens.
+        rejectSyntheticFlick("before-judgement-window",syntheticFlickTrace(
+            new long[]{440,449,458,461,464,467,476},
+            new float[]{0,0,0,22,44,66,66}));
+        System.out.println("freshFlick negative cases: rejected immediate-swipe, no-tail-dwell, early-excursion-return, mid-swipe-snapback, before-judgement-window");
     }
 
     public static void main(String[] args) throws Exception {
@@ -201,6 +277,7 @@ public final class PointerReplayRegression {
         }
         AppSettings.values.put("tapmod_enabled","false");TapMod.reload();
         for(boolean root:new boolean[]{true,false}){pulse(root);freshFlick(root);}
+        freshFlickNegativeCases();
         scheduleHeadsInsideHold();
     }
 

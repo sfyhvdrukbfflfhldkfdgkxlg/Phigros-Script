@@ -39,6 +39,7 @@ public final class HomeScreen {
     private static final int PERFORMANCE=0,LIBRARY=1;
     private final ScrollView[] pages=new ScrollView[2];
     private final TextView[] tabs=new TextView[2];
+    private final java.util.List<View> libraryActions=new java.util.ArrayList<>();
     private GlassTabs dockTabs;
     private int primaryState=-1,selectedPage=-1,statusTone=-1;
     private boolean motionPaused;
@@ -204,6 +205,7 @@ public final class HomeScreen {
         phiraCount=libraryHeader(phira,"Phira / Pro",true);
         triad(phira,"Phira / Pro",new String[]{w("在线谱库","Online"),w("导入","Import"),w("删除","Delete")},new Runnable[]{()->OnlinePhiraLibraryUi.open(activity),()->{if(!RootPanel.blocked(activity))invoke(activity,"choosePhira");},()->PhiraLibraryManagement.open(activity)},new String[]{"data-phira-online","data-phira-import","data-phira-delete"});
         LinearLayout prepare=UiDesign.row(activity,UiDesign.SETTINGS,w("预计算触点","Prepare touch points"),w("调整设置后，重新准备已缓存谱面","Refresh prepared charts after changing settings"),()->PreparedChartsUi.open(activity));prepare.setTag("data-prepare-charts");library.addView(prepare,params(-1,-2,12));
+        libraryActions.add(prepare);
         LinearLayout systemTools=panels(performance);
         LinearLayout controls=card(systemTools);label(controls,w("权限与设置","Access & settings"));permission=text(controls,"",12,MUTED,false);permission.setPadding(0,dp(8),0,dp(4));
         controls.addView(UiDesign.row(activity,UiDesign.SHIELD,w("权限与触控","Permissions & input"),w("无障碍、悬浮窗与 Root","Accessibility, overlay and Root"),this::permissions),new LinearLayout.LayoutParams(-1,-2));
@@ -252,6 +254,7 @@ public final class HomeScreen {
             b.setCompoundDrawablesWithIntrinsicBounds(null,UiDesign.mark(activity,i==0?UiDesign.DOWNLOAD:i==1?UiDesign.IMPORT:UiDesign.TRASH),null,null);
             b.setCompoundDrawablePadding(dp(4));
             b.setContentDescription(platform+", "+labels[i]);row.addView(b);
+            libraryActions.add(b);
         }
     }
     /** Re-evaluate against the measured label width on rotation, split screen and font scaling. */
@@ -295,7 +298,7 @@ public final class HomeScreen {
         String status=!lastError.isEmpty()?"上次自动检测已停止":RootPanel.isRootPending()?tr("正在等待 ROOT 授权"):running?(touch?tr("正在演奏"):tr("自动检测已开启")):busy||importing?tr("正在处理谱库"):tr("待机");
         UiMotion.state(badge,io.github.phiscript.i18n.UiText.text(status));
         showStatusTone(!lastError.isEmpty()?3:RootPanel.isRootPending()?2:running?1:busy||importing?2:0);
-        String log=running||importing?RuntimeState.INSTANCE.logText():null;
+        String log=running||busy||importing?RuntimeState.INSTANCE.logText():null;
         String value=log==null?"":log.trim();
         if(!value.isEmpty()){
             int line=value.lastIndexOf('\n');if(line>=0)value=value.substring(line+1);UiMotion.state(summary,io.github.phiscript.i18n.UiText.text(value.length()>120?value.substring(0,120)+"…":value));
@@ -306,13 +309,19 @@ public final class HomeScreen {
         boolean cancelling=RootPhiraImport.isCancelling()||PhiraImportControl.isCancelling();
         UiMotion.state(primary,io.github.phiscript.i18n.UiText.text(cancelling?tr("正在取消谱面导入…"):importing?tr("取消谱面导入"):running?tr("停止打谱"):RootPanel.isRootPending()?tr("等待 Root 授权…"):busy?tr("正在处理…"):tr("开始打谱")));
         boolean transportEnabled=!cancelling&&(importing||running||!busy);primary.setEnabled(transportEnabled);
-        int nextState=!transportEnabled?2:running?1:0;
+        int nextState=!transportEnabled?2:running||importing?1:0;
         if(primaryState!=nextState){
             primaryState=nextState;
-            primary.setBackground(UiDesign.ripple(activity,!transportEnabled?UiDesign.RAISED:running?UiDesign.DANGER:ACCENT,14));
+            primary.setBackground(UiDesign.ripple(activity,!transportEnabled?UiDesign.RAISED:nextState==1?UiDesign.DANGER:ACCENT,14));
             primary.setTextColor(!transportEnabled?MUTED:UiDesign.ON_ACCENT);
         }
         primary.setContentDescription(primary.getText());
+        boolean libraryEnabled=!running&&!busy&&!importing;
+        for(View action:libraryActions){
+            if(action.isEnabled()!=libraryEnabled)action.setEnabled(libraryEnabled);
+            float opacity=libraryEnabled?1f:.55f;
+            if(action.getAlpha()!=opacity)action.setAlpha(opacity);
+        }
         ChartLibrary phi=RuntimeState.INSTANCE.getLibrary();PhiraLibrary phira=RuntimeState.INSTANCE.getPhiraLibrary();
         UiMotion.state(phigrosCount,phi==null?tr("未导入"):phi.getLocations().size()+tr(" 个谱面难度"));
         UiMotion.state(phiraCount,phira==null?tr("未导入"):phira.getEntries().size()+tr(" 个谱面"));
@@ -339,20 +348,20 @@ public final class HomeScreen {
         if(RootPanel.blocked(activity))return;
         UiDesign.show(UiDesign.dialog(activity,w("下载 Phigros 谱面","Get Phigros charts")).setItems(new String[]{
             w("Google 云盘 · 识别后自动下载","Google Drive · Download on song recognition"),
-            w("小飞机网盘 · 下载离线谱库","Feijipan · Download offline library"),
+            w("小飞机网盘 · 识别后自动下载","Feijipan · Download on song recognition"),
             w("Swordalt · 原谱与离线包","Swordalt · Original charts and offline ZIPs"),
             w("从链接导入谱面","Import from a link")
         },(d,i)->{
             if(i==0)io.github.phiscript.assets.ExternalCharts.useDrive(activity);
-            else if(i==1)io.github.phiscript.assets.SwordaltLibraryUi.openFeijipan(activity);
+            else if(i==1)io.github.phiscript.assets.ExternalCharts.useFeijipan(activity);
             else if(i==2)io.github.phiscript.assets.SwordaltLibraryUi.open(activity);
             else io.github.phiscript.assets.ExternalCharts.network(activity);
         }).setNegativeButton(io.github.phiscript.i18n.UiText.text("取消"),null).create());
     }
     private void importCharts(){
         if(RootPanel.blocked(activity))return;
-        UiDesign.show(UiDesign.dialog(activity,w("导入 Phigros 谱库","Import Phigros charts")).setItems(new String[]{w("导入本地 PEZ / ZIP / JSON","Import local PEZ / ZIP / JSON"),w("使用已导入的 PEZ / ZIP","Use imported PEZ / ZIP"),w("导入已安装游戏 APK","Import installed game APK"),w("选择 APK 文件","Choose APK files")},(d,i)->{
-            if(i==0)io.github.phiscript.assets.ExternalCharts.choose(activity);else if(i==1)io.github.phiscript.assets.ExternalCharts.useLocal(activity);else if(i==2)importInstalledCharts();else invoke(activity,"chooseApks");
+        UiDesign.show(UiDesign.dialog(activity,w("导入 Phigros 谱库","Import Phigros charts")).setItems(new String[]{w("导入本地 PEZ / ZIP / JSON","Import local PEZ / ZIP / JSON"),w("小飞机网盘 · 离线整包","Feijipan · Full offline packs"),w("使用已导入的 PEZ / ZIP","Use imported PEZ / ZIP"),w("导入已安装游戏 APK","Import installed game APK"),w("选择 APK 文件","Choose APK files")},(d,i)->{
+            if(i==0)io.github.phiscript.assets.ExternalCharts.choose(activity);else if(i==1)io.github.phiscript.assets.SwordaltLibraryUi.openFeijipan(activity);else if(i==2)io.github.phiscript.assets.ExternalCharts.useLocal(activity);else if(i==3)importInstalledCharts();else invoke(activity,"chooseApks");
         }).setNegativeButton(io.github.phiscript.i18n.UiText.text("取消"),null).create());
     }
 

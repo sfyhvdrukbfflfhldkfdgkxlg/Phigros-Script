@@ -108,7 +108,7 @@ public final class SwordaltSource {
         return loadChart(c,catalog,entry,cancel,true);
     }
     static Chart loadChart(Context c,JSONObject catalog,JSONObject entry,AtomicBoolean cancel,boolean importing)throws Exception{
-        if(catalog.optInt("phiscriptCloudPlans")==1)return CloudPlanSource.load(c,entry,cancel);
+        if(catalog.optInt("phiscriptCloudPlans")==1)return CloudPlanSource.load(c,entry,catalog.optString("phiscriptFeijipanPack"),cancel);
         if(!importing){
             check(cancel);
             File metadata=new File(cacheDirectory(c),key(catalog,entry)+".meta");

@@ -24,8 +24,30 @@ final class OfflineCloudPlans {
     static final String SHARE_URL="https://share.feijipan.com/s/0hfX6hQd";
     private static final long ZIP_BYTES=433403067L;
     private static final String ZIP_SHA="30cb9ec7604e06b42fb35d8f1b5b928046dcd23059dfb82f1420c35a86ada4e8";
+    private static final String INDEX_SHA="a52d03b851c916dc5041a5e4729b7cddc0eead3877aecbb3bec56b71cff9f191";
 
     private OfflineCloudPlans() {}
+
+    /** Stable publisher links can be supplied in the existing "Import from a link" field. */
+    static boolean isPublicPackUrl(java.net.URI link){
+        String host=link.getHost(),path=link.getPath();
+        if(host==null||path==null||!"https".equalsIgnoreCase(link.getScheme())||link.getUserInfo()!=null
+                ||link.getPort()!=-1&&link.getPort()!=443||link.getRawQuery()!=null||link.getRawFragment()!=null)return false;
+        host=host.toLowerCase(Locale.ROOT);
+        return path.endsWith("/"+NAME)&&(host.equals("feijipan.com")||host.endsWith(".feijipan.com")
+                ||host.equals("feejii.com")||host.endsWith(".feejii.com"));
+    }
+
+    /** The deterministic packer writes STORED entries with 30-byte local headers, ASCII names and no extras. */
+    static byte[] readSharedRange(String url,String indexHash,int indexBytes,JSONArray shards,int number,
+                                  long offset,int length,AtomicBoolean cancel)throws Exception {
+        if(!INDEX_SHA.equals(indexHash)||number<0||number>=shards.length()
+                ||offset<0||length<=0||offset>shards.getJSONObject(number).getLong("bytes")-length)throw invalid();
+        long start=30L+CloudPlanSource.INDEX.length()+indexBytes;
+        int header=30+"phigros-plans-v1-000.bin".length();
+        for(int i=0;i<number;i++)start+=header+shards.getJSONObject(i).getLong("bytes");
+        return ChartDownload.exactRange(url,start+header+offset,length,ZIP_BYTES,cancel);
+    }
 
     private static File file(Context ctx,String indexHash){
         return new File(new File(ctx.getFilesDir(),"phigros-offline-plans-v1"),indexHash+".bin");

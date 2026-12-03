@@ -135,7 +135,7 @@ public final class RootChartPlayer {
                         if(!TapMod.avoids(chart))submissionTime=timing.chartAt(SystemClock.uptimeMillis());
                         for(RootTouchState.Sample sample:samples){
                             TouchEvent head=admittedHeads.get((int)sample.key);
-                            if(head!=null)maxLate=Math.max(maxLate,submissionTime-Math.round(head.getNote().getTimeSeconds()*1000));
+                            if(head!=null)maxLate=Math.max(maxLate,submissionTime-head.getStartMs());
                         }
                     }
                     for(RootTouchState.Sample sample:samples)previous.put((int)sample.key,new Point(sample.x,sample.y));

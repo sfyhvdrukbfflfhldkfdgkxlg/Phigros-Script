@@ -19,6 +19,10 @@ final class GlassTabs extends LinearLayout {
         super(context);
         lens=new GlassSurface(context,18,true);
         setWillNotDraw(false);
+        // Consume taps in the visible dock's padding and between the two buttons.
+        setClickable(true);
+        setFocusable(false);
+        setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
     void select(int index,boolean animate){

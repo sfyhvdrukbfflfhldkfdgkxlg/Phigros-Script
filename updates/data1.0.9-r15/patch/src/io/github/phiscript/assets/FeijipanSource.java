@@ -15,6 +15,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** The share site's public web-client protocol, for anonymously accessible shares only. */
 public final class FeijipanSource {
     public static final String NEW_SHARE="feyajI8g",NEW_ASSET="phigros-cloud-feyajI8g-v1.json";
+    static final String PLAN_SHARE="tbfjmtpP";
+    static final String PLAN_SHARE_URL="https://share.feijipan.com/s/"+PLAN_SHARE;
+    private static Map<String,String> planFiles;
+    /** Public file IDs of share tbfjmtpP (shards 000-032). Pinned so a listing outage cannot block per-chart reads; every range is still SHA-256 verified by CloudPlanSource. */
+    private static final long[] PINNED_PLAN_IDS={
+        69446299704L,69446135958L,69446364325L,69446389887L,69446484903L,69446539221L,
+        69446660611L,69446703460L,69446806742L,69446814766L,69446914616L,69447008071L,
+        69447116528L,69447273973L,69447407138L,69447364145L,69447593644L,69447612460L,
+        69447725316L,69447743901L,69447835826L,69447893542L,69447945564L,69447956089L,
+        69447992162L,69448172773L,69448359708L,69448444404L,69449023060L,69448827744L,
+        69449097358L,69449167180L,69449224782L};
     private static final String UUID_VALUE=UUID.randomUUID().toString();
     private static final int MAX_FOLDERS=2048,MAX_FILES=10000;
     private static final class Folder {
@@ -46,7 +57,7 @@ public final class FeijipanSource {
             if(files.length()>MAX_FILES)throw new IOException(tr("分享超过 10000 个文件"));
         }
     }
-    public static JSONObject catalog(String share,AtomicBoolean cancel)throws Exception{
+    static JSONArray publicFiles(String share,AtomicBoolean cancel)throws Exception{
         if(!share.matches("[A-Za-z0-9]{4,32}"))throw new IllegalArgumentException(tr("无效的小飞机分享编号"));
         Map<String,String> p=common(share);p.put("type","0");p.put("offset","1");p.put("limit","110");
         JSONObject root=api("ws/recommend/list",p,cancel);
@@ -69,11 +80,60 @@ public final class FeijipanSource {
             }
             if(folders.size()%20==0)RuntimeState.INSTANCE.log(tr("读取小飞机目录：")+folders.size()+tr(" 个文件夹 / ")+files.length()+tr(" 个文件"));
         }
+        return files;
+    }
+    public static JSONObject catalog(String share,AtomicBoolean cancel)throws Exception{
+        JSONArray files=publicFiles(share,cancel);
         JSONObject manifestFile=null;
         for(int i=0;i<files.length();i++)if("swordalt-catalog.json".equals(files.getJSONObject(i).getString("name"))){if(manifestFile!=null)throw new IOException(tr("分享中有多个谱面清单，请单独分享一个谱库目录"));manifestFile=files.getJSONObject(i);}
         JSONObject manifest=null;
         if(manifestFile!=null){byte[] data=download(share,manifestFile.getString("id"),4*1024*1024,cancel,null);manifest=SwordaltSource.validate(new JSONObject(new String(data,StandardCharsets.UTF_8)));}
         ChartDownload.check(cancel);return resolve(share,files,manifest,manifestFile==null?null:manifestFile.getString("path"));
+    }
+    /** Cache only public file IDs. The normal file request resolves its download URL afresh. */
+    private static synchronized String planFile(String name,AtomicBoolean cancel)throws Exception{
+        if(planFiles==null){
+            JSONArray files=publicFiles(PLAN_SHARE,cancel);
+            String directory=null;
+            for(int i=0;i<files.length();i++){
+                JSONObject file=files.getJSONObject(i);
+                if(CloudPlanSource.INDEX.equals(file.getString("name"))){
+                    if(directory!=null)throw new IOException("Ambiguous Feijipan touch index");
+                    String path=file.getString("path");
+                    directory=path.substring(0,path.length()-CloudPlanSource.INDEX.length());
+                }
+            }
+            if(directory==null)throw new IOException("Missing Feijipan touch index");
+            Map<String,String> names=new HashMap<>();
+            for(int i=0;i<files.length();i++){
+                JSONObject file=files.getJSONObject(i);String leaf=file.getString("name");
+                if(leaf.matches("phigros-plans-v1-[0-9]{3}\\.bin")&&(directory+leaf).equals(file.getString("path")))
+                    names.put(leaf,file.getString("id"));
+            }
+            ChartDownload.check(cancel);
+            planFiles=names;
+        }
+        String id=planFiles.get(name);
+        if(id==null)throw new IOException("Missing Feijipan touch shard: "+name);
+        return id;
+    }
+    static byte[] planRange(int number,long start,int length,long shardBytes,AtomicBoolean cancel)throws IOException{
+        String name=String.format(Locale.ROOT,"phigros-plans-v1-%03d.bin",number);
+        IOException pinnedFailure=null;
+        String pinned=number>=0&&number<PINNED_PLAN_IDS.length?Long.toString(PINNED_PLAN_IDS[number]):null;
+        if(pinned!=null){
+            for(int attempt=0;attempt<2;attempt++){
+                try{return ChartDownload.exactRange(downloadUrl(PLAN_SHARE,pinned),start,length,shardBytes,cancel);}
+                catch(IOException e){ChartDownload.check(cancel);pinnedFailure=e;}
+                catch(Exception e){pinnedFailure=new IOException("Feijipan public share is unavailable",e);}
+            }
+        }
+        try{
+            String id=planFile(name,cancel);
+            if(id.equals(pinned)&&pinnedFailure!=null)throw pinnedFailure;
+            return ChartDownload.exactRange(downloadUrl(PLAN_SHARE,id),start,length,shardBytes,cancel);
+        }catch(IOException error){if(pinnedFailure!=null&&error!=pinnedFailure)error.addSuppressed(pinnedFailure);throw error;}
+        catch(Exception failure){IOException e=new IOException("Feijipan public share is unavailable",failure);if(pinnedFailure!=null)e.addSuppressed(pinnedFailure);throw e;}
     }
     /** Join the manifest's relative paths to actual files, never to noise sidecars or basenames. */
     static JSONObject resolve(String share,JSONArray files,JSONObject manifest,String manifestPath)throws Exception{
@@ -110,10 +170,13 @@ public final class FeijipanSource {
         if(bytes.length!=resource.getLong("bytes")||!SwordaltSource.blobHash(bytes).equals(resource.getString("sha1")))throw new IOException(tr("小飞机谱面长度或 Git 数据校验失败，请更新目录后重试"));
     }
     public static byte[] download(String share,String file,AtomicBoolean cancel,ChartDownload.Progress progress)throws Exception{return download(share,file,64*1024*1024,cancel,progress);}
-    private static byte[] download(String share,String file,int limit,AtomicBoolean cancel,ChartDownload.Progress progress)throws Exception{
+    private static String downloadUrl(String share,String file)throws Exception{
         if(!share.matches("[A-Za-z0-9]{4,32}")||!file.matches("[0-9]{1,24}"))throw new IllegalArgumentException(tr("无效分享或谱面编号"));long now=System.currentTimeMillis();Map<String,String> p=new LinkedHashMap<>();
         p.put("downloadId",encode(file+"|"));p.put("enable","1");p.put("devType","6");p.put("uuid",UUID_VALUE);p.put("timestamp",encode(Long.toString(now)));p.put("auth",encode(file+"|"+now));p.put("shareId",share);
-        byte[] result=ChartDownload.get("https://api.feijipan.com/ws/file/redirect?"+query(p),limit,cancel,progress);
+        return "https://api.feijipan.com/ws/file/redirect?"+query(p);
+    }
+    private static byte[] download(String share,String file,int limit,AtomicBoolean cancel,ChartDownload.Progress progress)throws Exception{
+        byte[] result=ChartDownload.get(downloadUrl(share,file),limit,cancel,progress);
         if(result.length<16384){String text=new String(result,StandardCharsets.UTF_8).trim();if(text.startsWith("{")){JSONObject reply=new JSONObject(text);if(reply.has("code")&&!reply.has("phiscriptFormat")&&!reply.has("judgeLineList"))throw new IOException(tr("网盘返回：")+reply.optString("msg",tr("下载未完成"))+"（"+reply.optString("code")+"）");}}
         return result;
     }

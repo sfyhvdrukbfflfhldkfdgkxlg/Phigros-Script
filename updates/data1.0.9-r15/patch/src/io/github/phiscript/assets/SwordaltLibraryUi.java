@@ -15,18 +15,19 @@ public final class SwordaltLibraryUi {
             String headingText=String.format(Locale.ROOT,UiDesign.words(
                 "Swordalt 谱库与噪域\n版本 %s · %d 张（网站列出 %d 张）\n已知含噪域 %d 张",
                 "Swordalt charts and noise areas\nVersion %s · %d charts (%d listed online)\n%d charts with known noise areas"),catalog.optString("version"),entries.length(),visible,noise);
-            TextView heading=UiDesign.text(a,headingText,16,UiDesign.INK,true);int pad=UiDesign.dp(a,24);heading.setPadding(pad,pad,pad,UiDesign.dp(a,12));
-            UiDesign.show(UiDesign.dialog(a, "").setCustomTitle(heading)
+            UiDesign.show(UiDesign.dialog(a,UiDesign.words("Swordalt 谱库","Swordalt library"))
                 .setItems(new String[]{
                     UiDesign.words("启用 Swordalt 谱库","Use the Swordalt library"),
                     UiDesign.words("选择谱面 · 下载并准备触点","Choose, download and prepare a chart"),
                     UiDesign.words("更新联网目录（原谱）","Update online chart catalog"),
-                    UiDesign.words("导入离线 ZIP · 按曲准备触点","Import an offline ZIP and prepare charts individually")
+                    UiDesign.words("导入离线 ZIP · 按曲准备触点","Import an offline ZIP and prepare charts individually"),
+                    UiDesign.words("谱库版本与统计","Library version and statistics")
                 },(d,index)->{
                     if(index==0)ExternalCharts.useSwordalt(a);
                     else if(index==1)search(a,catalog);
                     else if(index==2)ExternalCharts.swordaltWork(a,UiDesign.words("更新 Swordalt 目录","Update Swordalt catalog"),cancel->ExternalCharts.fromSwordaltCatalog(a,SwordaltSource.refresh(a,cancel)));
-                    else pickPack(a,PICK_PACK);
+                    else if(index==3)pickPack(a,PICK_PACK);
+                    else ExternalCharts.message(a,UiDesign.words("谱库信息","Library information"),headingText);
                 }).setNegativeButton(UiDesign.words("关闭","Close"),null).create());
         }catch(Exception e){ExternalCharts.message(a,UiDesign.words("原谱目录不可用","Chart catalog unavailable"),e.getMessage());}
     }
@@ -61,7 +62,10 @@ public final class SwordaltLibraryUi {
                 UiDesign.show(UiDesign.dialog(a,UiDesign.words("无法打开分享页","Could not open the share page"))
                         .setMessage(shareUrl).setPositiveButton(UiDesign.words("复制链接","Copy link"),(d,w)->{
                             android.content.ClipboardManager clipboard=(android.content.ClipboardManager)a.getSystemService(Context.CLIPBOARD_SERVICE);
-                            if(clipboard!=null)clipboard.setPrimaryClip(ClipData.newPlainText("Feijipan",shareUrl));
+                            if(clipboard!=null){
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Feijipan",shareUrl));
+                                if(android.os.Build.VERSION.SDK_INT<33)Toast.makeText(a,UiDesign.words("链接已复制","Link copied"),Toast.LENGTH_SHORT).show();
+                            }
                         }).setNegativeButton(UiDesign.words("关闭","Close"),null).create());
             }
         });
@@ -70,6 +74,10 @@ public final class SwordaltLibraryUi {
     static boolean openPublishedFeijipan(Activity a,java.net.URI link){
         String address=publishedFeijipanShare(link);
         if(address==null)return false;
+        if(FeijipanSource.PLAN_SHARE_URL.equals(address)){
+            ExternalCharts.useFeijipan(a,address);
+            return true;
+        }
         openFeijipanPack(a,OfflineCloudPlans.SHARE_URL.equals(address));
         return true;
     }
@@ -79,6 +87,7 @@ public final class SwordaltLibraryUi {
                 ||link.getUserInfo()!=null||(link.getPort()!=-1&&link.getPort()!=443))return null;
         String path=link.getPath();
         if(path.endsWith("/"))path=path.substring(0,path.length()-1);
+        if(("/s/"+FeijipanSource.PLAN_SHARE).equals(path))return FeijipanSource.PLAN_SHARE_URL;
         if(java.net.URI.create(OfflineCloudPlans.SHARE_URL).getPath().equals(path))return OfflineCloudPlans.SHARE_URL;
         if(java.net.URI.create(FeijipanOfflinePack.SHARE_URL).getPath().equals(path))return FeijipanOfflinePack.SHARE_URL;
         return null;
@@ -94,7 +103,20 @@ public final class SwordaltLibraryUi {
     }
     private static void search(Activity a,JSONObject catalog){
         EditText input=new EditText(a);input.setSingleLine(true);input.setHint(UiDesign.words("曲名 / 曲师","Song title / Composer"));
-        UiDesign.show(UiDesign.dialog(a,UiDesign.words("查找要下载的谱面","Find charts to download")).setView(UiDesign.inputBox(a,UiDesign.words("输入关键词，或留空查看全部。","Enter a keyword, or leave empty to show all charts."),input)).setPositiveButton(io.github.phiscript.i18n.UiText.text("查找"),(d,w)->choose(a,catalog,input.getText().toString().trim())).setNegativeButton(io.github.phiscript.i18n.UiText.text("取消"),null).create());
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        ScrollView form=new ScrollView(a);
+        form.addView(UiDesign.inputBox(a,UiDesign.words("输入关键词，或留空查看全部。","Enter a keyword, or leave empty to show all charts."),input));
+        AlertDialog search=UiDesign.dialog(a,UiDesign.words("查找要下载的谱面","Find charts to download"))
+                .setView(form).setPositiveButton(UiDesign.words("查找","Search"),(d,w)->choose(a,catalog,input.getText().toString().trim()))
+                .setNegativeButton(UiDesign.words("取消","Cancel"),null).create();
+        input.setOnEditorActionListener((v,action,event)->{
+            boolean enter=event!=null&&event.getKeyCode()==android.view.KeyEvent.KEYCODE_ENTER;
+            if(!enter&&action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH&&action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE)return false;
+            if(!enter||event.getAction()==android.view.KeyEvent.ACTION_UP)search.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            return true;
+        });
+        input.requestFocus();
+        UiDesign.show(search);
     }
     private static void choose(Activity a,JSONObject catalog,String query){
         try{List<JSONObject> matches=new ArrayList<>();List<String> labels=new ArrayList<>();JSONArray list=catalog.getJSONArray("entries");String needle=query.toLowerCase(Locale.ROOT);
