@@ -382,21 +382,68 @@ public final class BlockAreaSet {
         return large;
     }
 
+    // Lanes, rounded pixels and segment checks sample the same clock repeatedly.
+    // Publish only complete immutable frames. Never round time across an activation
+    // or reuse a transform for a different viewport aspect ratio.
+    private final java.util.concurrent.atomic.AtomicReferenceArray<Frame> frames =
+            new java.util.concurrent.atomic.AtomicReferenceArray<>(64);
+    private static final class Frame {
+        final double time,aspect;
+        final BlockArea[] areas;
+        final BlockArea.Geometry[] poses;
+        final int positives;
+        Frame(BlockAreaSet set,double time,double aspect){
+            this.time=time;this.aspect=aspect;
+            ArrayList<BlockArea> active=new ArrayList<>();
+            if(set.normal.length!=0)set.normalIndex.collectWindow(1,0,set.normal.length,time,time,active);
+            positives=active.size();
+            if(set.subtract.length!=0)set.subtractIndex.collectWindow(1,0,set.subtract.length,time,time,active);
+            areas=active.toArray(new BlockArea[active.size()]);
+            poses=new BlockArea.Geometry[areas.length];
+            for(int i=0;i<areas.length;i++)poses[i]=areas[i].geometry(time,aspect);
+        }
+        boolean positive(double x,double y,double r){
+            for(int i=0;i<positives;i++)if(areas[i].contains(poses[i],x,y,aspect,r))return true;
+            return false;
+        }
+        int inversions(double x,double y,double r){
+            int n=0;
+            for(int i=positives;i<areas.length;i++)if(areas[i].contains(poses[i],x,y,aspect,r))n++;
+            return n;
+        }
+    }
+    private Frame frame(double time,double aspect){
+        long bits=Double.doubleToLongBits(time)*0x9e3779b97f4a7c15L;
+        int slot=(int)((bits^(bits>>>32))&63);
+        Frame frame=frames.get(slot);
+        if(frame==null || frame.time!=time || frame.aspect!=aspect){
+            frame=new Frame(this,time,aspect);
+            frames.set(slot,frame);
+        }
+        return frame;
+    }
+
     /** Bound all inside/outside states of the touch footprint before composing the XOR mask.
      * Expanding a subtractive rectangle unconditionally would enlarge safe holes. */
     private boolean touchCovered(double x,double y,double t,double aspect,double radius){
-        int possible=subtractIndex.count(x,y,t,aspect,radius);
-        if(possible==0)return normalIndex.covers(x,y,t,aspect,radius);
-        int certain=subtractIndex.count(x,y,t,aspect,-radius);
+        // Bound per-chart retention even on adversarial, highly overlapping charts.
+        Frame frame=normal.length+subtract.length<=512?frame(t,aspect):null;
+        int possible=frame!=null?frame.inversions(x,y,radius):subtractIndex.count(x,y,t,aspect,radius);
+        if(possible==0)return positive(frame,x,y,t,aspect,radius);
+        int certain=frame!=null?frame.inversions(x,y,-radius):subtractIndex.count(x,y,t,aspect,-radius);
         boolean mayInvert=singleInvert ? certain<=1 && possible>=1 : possible!=certain || (certain&1)!=0;
         boolean mayKeep=singleInvert ? certain!=1 || possible!=1 : possible!=certain || (certain&1)==0;
-        boolean unsafe=(mayKeep && normalIndex.covers(x,y,t,aspect,radius))
-            || (mayInvert && !normalIndex.covers(x,y,t,aspect,-radius));
+        boolean unsafe=(mayKeep && positive(frame,x,y,t,aspect,radius))
+            || (mayInvert && !positive(frame,x,y,t,aspect,-radius));
         if(!unsafe || possible==certain || (possible==1 && normal.length==0) || covered(x,y,t,aspect))return unsafe;
         // A coincident positive and subtractive edge cannot change membership
         // independently. Preserve cancellation through the whole footprint,
         // including where translating or rotating edges exactly coincide.
         return uncertainMaskCanBlock(x,y,t,aspect,radius);
+    }
+
+    private boolean positive(Frame frame,double x,double y,double t,double aspect,double radius){
+        return frame!=null?frame.positive(x,y,radius):normalIndex.covers(x,y,t,aspect,radius);
     }
 
     private static final class Footprint {
@@ -545,8 +592,9 @@ public final class BlockAreaSet {
         boolean clear(double x0,double x1,double y0,double y1,boolean single){
             boolean possiblePositive=false,certainPositive=false;
             int possibleInvert=0,certainInvert=0;
+            double px=(x0+x1)*.5*aspect,py=(y0+y1)*.5,hx=(x1-x0)*.5*aspect,hy=(y1-y0)*.5;
             for(PoseEnvelope area:areas){
-                int state=area.containment((x0+x1)*.5*aspect,(y0+y1)*.5,(x1-x0)*.5*aspect,(y1-y0)*.5);
+                int state=area.containment(px,py,hx,hy);
                 if(area.subtract){if(state>0)possibleInvert++;if(state==2)certainInvert++;}
                 else{possiblePositive|=state>0;certainPositive|=state==2;}
             }
@@ -601,7 +649,8 @@ public final class BlockAreaSet {
             if(!known)return 1;
             double dx=px-x,dy=py-y;
             double localX=Math.abs(dx*cos+dy*sin),localY=Math.abs(dy*cos-dx*sin);
-            double margin=TOUCH_RADIUS+centerTravel+angleChange*(Math.hypot(dx,dy)+Math.hypot(halfX,halfY));
+            double margin=TOUCH_RADIUS+centerTravel;
+            if(angleChange!=0)margin+=angleChange*(Math.hypot(dx,dy)+Math.hypot(halfX,halfY));
             double deltaX=margin+Math.abs(cos)*halfX+Math.abs(sin)*halfY;
             double deltaY=margin+Math.abs(sin)*halfX+Math.abs(cos)*halfY;
             if(localX-deltaX>maxWidth || localY-deltaY>maxHeight)return 0;
@@ -1054,7 +1103,10 @@ public final class BlockAreaSet {
         }
         boolean covers(double x,double y,double time,double aspect,double radius) {
             if(time<appear||time>=disappear)return false;
-            Geometry g=geometry(time,aspect);if(g.sx<1e-6||g.sy<1e-6)return false;
+            return contains(geometry(time,aspect),x,y,aspect,radius);
+        }
+        boolean contains(Geometry g,double x,double y,double aspect,double radius){
+            if(g.sx<1e-6||g.sy<1e-6)return false;
             double dx=(x-g.x)*aspect,dy=y-g.y;
             double localX=centerX+(dx*g.c+dy*g.s)/aspect/g.sx;
             double localY=centerY+(-dx*g.s+dy*g.c)/g.sy;

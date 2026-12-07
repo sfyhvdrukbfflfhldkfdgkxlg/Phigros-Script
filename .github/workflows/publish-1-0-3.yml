@@ -1,0 +1,31 @@
+name: Publish Phigros Script 1.0.3
+on:
+  push:
+    branches: [main]
+    paths:
+      - updates/1.0.3/release-data/manifest.json
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-1-0-3
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Publish the signed APK, source archive, chart library and checksums
+        run: |
+          gh release download data1.0.9-r15 --repo "$GITHUB_REPOSITORY" --pattern PhigrosScript_data1.0.9-r15.apk --dir "$RUNNER_TEMP/base"
+          gh release download 1.0.0 --repo "$GITHUB_REPOSITORY" --pattern 'phigros-plans-v1-*.bin' --dir "$RUNNER_TEMP/base-shards"
+          python3 updates/data1.0.9-r15/patch/tools/pack_cloud_103.py "$RUNNER_TEMP/base-shards" "$RUNNER_TEMP/cloud"
+          python3 .github/scripts/publish_data113.py "$RUNNER_TEMP/dist" "$RUNNER_TEMP/base/PhigrosScript_data1.0.9-r15.apk" 1.0.3

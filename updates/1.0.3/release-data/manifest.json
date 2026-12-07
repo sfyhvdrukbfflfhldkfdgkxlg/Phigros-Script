@@ -1,0 +1,206 @@
+{
+  "version": "1.0.3",
+  "version_code": 11011,
+  "base_sha256": "d7d38b37f3ba821261c5c9917366c5600d7432c5836a1b8fb4e2b27bba58c5b8",
+  "patch_tree": "6a28d5382e9cc7ce6997900ae2511de0ec256371",
+  "assets": {
+    "PhigrosScript_1.0.3.apk": {
+      "size": 52032537,
+      "sha256": "7b8c2e44f48a4c55503fb74bf51af94adce10fac6b0ecfcd1cfefdda445e054c"
+    },
+    "PhigrosScript_1.0.3_Source.zip": {
+      "size": 4839656,
+      "sha256": "845504523c26c6d2eb1780a8d635c674d27556a8f2134ff8b39c94a891aae30b"
+    }
+  },
+  "parts": [
+    {
+      "size": 196608,
+      "sha256": "d261833682a8973dd11f12ff0f5704c6d592ce30ee033774bcd340177fedd3de"
+    },
+    {
+      "size": 196608,
+      "sha256": "9b8479046f3c3da930fec6b01fba94a2aa8d2bc054cfffb2554e060559660b2b"
+    },
+    {
+      "size": 196608,
+      "sha256": "faf2b5fe901b0539b8112151c6e56a1af45867049c91225b219c5bbe016b938e"
+    },
+    {
+      "size": 196608,
+      "sha256": "7dc3a8398d006908f9cefb814c391f09261cef6ebd15c97c853f0150a52db312"
+    },
+    {
+      "size": 196608,
+      "sha256": "24cef972b5afc070d0885761e8e69fc165006ec65c059871fdb91b0163553cf7"
+    },
+    {
+      "size": 196608,
+      "sha256": "7aadb1ebc9e3b16dafbcc607985a6f0667a398ac8f1058e424236e5559f88c70"
+    },
+    {
+      "size": 196608,
+      "sha256": "1d8018bf0e31ff2526be9c79183f8d39059e14dd9c8ac711c9b8a18f1479d221"
+    },
+    {
+      "size": 196608,
+      "sha256": "981a7cd56682fbdf36f27def3c9c356b98b1c34061b8c584987193ec219d01c8"
+    },
+    {
+      "size": 196608,
+      "sha256": "9ce88716fe91bad64b48d697ec629d8dc4ca848b8c6d76c0a8000eaf10ffb579"
+    },
+    {
+      "size": 196608,
+      "sha256": "9e7d9c0b2051a6950da6ea9d86c819c4153e1d95ac055e5750c0fdc830d6e6d8"
+    },
+    {
+      "size": 196608,
+      "sha256": "5cfa570d8e196cb75dd357425ca2143a18a4fd46c32cd6a1e870369bf5c44048"
+    },
+    {
+      "size": 196608,
+      "sha256": "2027dd2d8cff7f22f1dae364211bcd225adc3757f5f6e9d95c5f4bfcc21fe8ad"
+    },
+    {
+      "size": 196608,
+      "sha256": "144bea8db952c68380297acd9c5cc5b34489460ceeec96451238501a40fdf203"
+    },
+    {
+      "size": 196608,
+      "sha256": "d733384e12832b229870276469cc171c5c736910dea19af6299f9c3ff3029f03"
+    },
+    {
+      "size": 196608,
+      "sha256": "0dd8203b52ebab922a8a42c88f35abd1c6b6e3acac485dc084a2613488a837ef"
+    },
+    {
+      "size": 196608,
+      "sha256": "5fe03025af8a2ab2a551020c8d2c8449482f472b5d1fc1fe0a9bc6001f1b38e2"
+    },
+    {
+      "size": 196608,
+      "sha256": "38e7b69d1e22d40c705c91e137dc7a248f04bb7529d5ea2ef5b04eb800dc2ef8"
+    },
+    {
+      "size": 196608,
+      "sha256": "207e1af1fe6d2de383552bb420c6b8d1c90a1a44e468df34c2c2d96a7a487b9f"
+    },
+    {
+      "size": 196608,
+      "sha256": "bae8086d79113d0c77814cc67dc4fc6711d34178ef84bc5638fb883c0514fc8f"
+    },
+    {
+      "size": 196608,
+      "sha256": "c98bbef4432a55fe301a4b3eb086cea3acff40add717ddb78a731417a9df6fa0"
+    },
+    {
+      "size": 196608,
+      "sha256": "d2741968d0fb841be0e86259eceeda429c4e3abd3c88ec9eafe1d1773731fa19"
+    },
+    {
+      "size": 196608,
+      "sha256": "0adf85c18c54971b6c7f20c868e4d56b34307afeb706e079e9f1662f00cccca6"
+    },
+    {
+      "size": 196608,
+      "sha256": "de136c80d63bea15b7f2c397838e6a53ad6cc0838d36460278655a34856850ee"
+    },
+    {
+      "size": 196608,
+      "sha256": "4059fe0f09dbe2c8f9cb7e6c1bb0c3c6f22efb41fffab99a5804d1f1fe3f435c"
+    },
+    {
+      "size": 196608,
+      "sha256": "740e98d00e6f6be41fd50e5ffd51a22f3176aff55f19796d6c9fea41f6e0785b"
+    },
+    {
+      "size": 196608,
+      "sha256": "ed7813c25631ad153eb8cd3d31e84dd8522889c3e02bfc83cafcfaa50236b5ff"
+    },
+    {
+      "size": 196608,
+      "sha256": "663464f2a4387839c739cb9ba3d33ef8367087951e3c5e09f653aad2f21600ee"
+    },
+    {
+      "size": 196608,
+      "sha256": "7a4bb265c919adbb85acf1098a75a4d8885dee645ff7c36f31b18da9f7145d74"
+    },
+    {
+      "size": 196608,
+      "sha256": "25bf4de97e3d0174655efbab13f9878be819866342a04a0e89964bfa1ce249a0"
+    },
+    {
+      "size": 196608,
+      "sha256": "c46b4eee3c6a5e0afea982f2b947ebd5831ea260b7f95513dc2fa2765d16e83f"
+    },
+    {
+      "size": 196608,
+      "sha256": "9909231fe9d55dd5d24132a578df80cd0298f71652ff3871a460d7ecc7f67b43"
+    },
+    {
+      "size": 196608,
+      "sha256": "db589ed9f29f76255f0390c734d5c676002195efb3aed23a5562b67faeb0db69"
+    },
+    {
+      "size": 196608,
+      "sha256": "4107fdbbfaf2c5c5a078cb4a2feaaef8522510a016d29bc824ee964507b39aac"
+    },
+    {
+      "size": 196608,
+      "sha256": "c801e8f4b8d025d153b97741f45994a5e40143eeb5f923ebc22e03f129eb2832"
+    },
+    {
+      "size": 196608,
+      "sha256": "7b733abc03e040b007fb42d720640f7fbbeb678912940fe6a540c05a6424eee2"
+    },
+    {
+      "size": 196608,
+      "sha256": "1ff2b421efdc394538a414c9b7bf84f704d76d379da741983877e52a49074066"
+    },
+    {
+      "size": 196608,
+      "sha256": "f4609e1b4bd999e2dc8d201cb4e555239f758d5229576a7d6100dac5d59b5967"
+    },
+    {
+      "size": 196608,
+      "sha256": "f0bafb9724616def24f6b7d4d4f6f61093f31766528f6e34208841e5c8d5c62d"
+    },
+    {
+      "size": 196608,
+      "sha256": "17cc34d36aad7e76ab0828e2dfa17917c83150d8c1f2d934f09248446b6146f8"
+    },
+    {
+      "size": 196608,
+      "sha256": "cc61eedfffbb9aed5d1c40b5e0df6bb8baccf7833b8b68384f5b6a7be0aeb3b3"
+    },
+    {
+      "size": 196608,
+      "sha256": "4062da9d83893a1a877e132c7711853edab6bfd87156798959a697a167517e26"
+    },
+    {
+      "size": 196608,
+      "sha256": "a0c23fc5d04893a9aba26698973e3afb7feb1f9c7ee6625b16a34e44f28c948f"
+    },
+    {
+      "size": 196608,
+      "sha256": "e64286f251716e3a877451d7deef7bfc708801a1acd22247c30d220bb36b9065"
+    },
+    {
+      "size": 196608,
+      "sha256": "48af1303a16d2e156d8740eacad98753ffb71991950f1ef8afef1a25588ce6b0"
+    },
+    {
+      "size": 196608,
+      "sha256": "b0b5a54ce0d5992c6804cd76e8402c48b8343dc425cc6ed6b6020728a2e8c701"
+    },
+    {
+      "size": 196608,
+      "sha256": "7018b61db6aaf8c0330baba2828c0f4b344d72d1b0cbcbf3ae152095809b4dcf"
+    },
+    {
+      "size": 11348,
+      "sha256": "b8c3b8dbb81199c798578177de97323752007a5c233874b0b647480d79bcbfa7"
+    }
+  ]
+}

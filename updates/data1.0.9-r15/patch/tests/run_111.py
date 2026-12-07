@@ -31,6 +31,8 @@ def main(version, code, patch_checks=None):
         parser.add_argument("--previous", type=Path, help="Also verify the official preceding APK for an in-place upgrade")
         parser.add_argument("--offline-plans", type=Path, help="Import and verify the published offline touch-plan ZIP")
         parser.add_argument("--offline-sources", type=Path, help="Import and verify the published offline source-chart ZIP")
+    if code >= 11011:
+        parser.add_argument("--release-plans", type=Path, help="Verify and import the complete 4.1.0.1 touch ZIP")
     args = parser.parse_args()
     apk = args.apk.resolve()
     base = ROOT/"upload/baseline-r15.apk"
@@ -77,6 +79,13 @@ def main(version, code, patch_checks=None):
                 compile_to(tests, host, "patch/tests/cloud/FeijipanRangeRegression.java")
                 run("java", "-Dfile.encoding=UTF-8", "-Xmx750m", "-cp", host,
                     "io.github.phiscript.assets.FeijipanRangeRegression", args.offline_plans.resolve(), timeout=600)
+        if code >= 11011 and args.release_plans:
+            from verify_cloud_103 import check_pack
+            check_pack(apk, args.release_plans.resolve())
+            compile_to(tests, host, "patch/tests/cloud/OfflineCloudPackRegression.java")
+            run("java", "-Dfile.encoding=UTF-8", "-Xmx750m", "-cp", host,
+                "io.github.phiscript.assets.OfflineCloudPackRegression", apk,
+                args.release_plans.resolve(), "--release", timeout=600)
         if patch_checks is not None and args.offline_sources:
             compile_to(tests, host, "patch/tests/src/FeijipanOfflinePackRegression.java")
             run("java", "-Dfile.encoding=UTF-8", "-Xmx750m", "-cp", host,

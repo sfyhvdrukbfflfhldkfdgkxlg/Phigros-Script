@@ -20,7 +20,7 @@ APK_NAME="PhigrosScript_data1.0.9-r17.apk"
 
 def build(base,key,cert,output,release="data1.0.9-r17",code=41):
     assert hashlib.sha256(base.read_bytes()).hexdigest()==previous.BASE_SHA256,"Expected exact official R15 APK"
-    assert (release,code) in (("data1.0.9-r17",41),("data1.0.9-r18",42),("data1.0.9-r19",43),("data1.0.9-r20",44),("data1.1.0",11000),("data1.1.1",11001),("data1.1.2",11002),("data1.1.2",11003),("data1.1.2",11004),("data1.1.3",11005),("data1.1.3-r2",11006),("data1.1.3-r3",11007),("data1.1.3-r3-contact-test",11007),("1.0.0",11008),("1.0.1",11009),("1.0.2",11010))
+    assert (release,code) in (("data1.0.9-r17",41),("data1.0.9-r18",42),("data1.0.9-r19",43),("data1.0.9-r20",44),("data1.1.0",11000),("data1.1.1",11001),("data1.1.2",11002),("data1.1.2",11003),("data1.1.2",11004),("data1.1.3",11005),("data1.1.3-r2",11006),("data1.1.3-r3",11007),("data1.1.3-r3-contact-test",11007),("1.0.0",11008),("1.0.1",11009),("1.0.2",11010),("1.0.3",11011))
     sdk=ROOT/"tools/platform/android-35/android.jar"
     bt=ROOT/"tools/build-tools/android-15"
     ecj=ROOT/"tools/ecj.jar"
@@ -67,6 +67,9 @@ def build(base,key,cert,output,release="data1.0.9-r17",code=41):
             import recording_permissions
             recording_audio_hooks.apply(decoded)
             recording_permissions.apply_activity(decoded)
+        if code >= 11010:
+            import normalized_chart_hooks
+            normalized_chart_hooks.apply(decoded)
         after={str(p.relative_to(decoded)):hashlib.sha256(p.read_bytes()).hexdigest() for p in decoded.glob("smali*/**/*.smali")}
         changed=sorted(p for p in before.keys()|after.keys() if before.get(p)!=after.get(p))
         indexes=sorted({int(Path(p).parts[0].removeprefix("smali_classes")) for p in changed})
@@ -95,12 +98,37 @@ def build(base,key,cert,output,release="data1.0.9-r17",code=41):
             source_name = "phigros-swordalt-catalog-v1.json"
             source = (ROOT / "patch/assets" / source_name).read_bytes()
             charts = json.loads(source)
-            if (manifest.get("version") != 1 or manifest.get("chartCommit") != charts["chartCommit"]
-                    or set(manifest["entries"]) != {row["sha1"] for row in charts["entries"]}
+            # Keep the original byte-addressed index intact for existing ZIPs,
+            # range offsets and installed shard caches. Only changed plans ship locally.
+            delta_name = "phigros-cloud-delta-v1.json"
+            delta_data = (ROOT / "patch/assets" / delta_name).read_bytes()
+            delta = json.loads(delta_data)
+            if (delta["baseCommit"] != manifest["chartCommit"] or delta["chartCommit"] != charts["chartCommit"]
+                    or delta["chartVersion"] != charts["version"]):
+                raise ValueError("Mismatched touch update")
+            covered = set(manifest["entries"])
+            from tools.build_cloud_plans import inspect_member
+            for chart_key, member in delta["entries"].items():
+                if len(chart_key) != 40 or any(ch not in "0123456789abcdef" for ch in chart_key) or chart_key in covered:
+                    raise ValueError("Invalid update key")
+                covered.remove(member["previous"])
+                covered.add(chart_key)
+                name = "touch-" + chart_key + ".bin"
+                path = ROOT / "patch/assets" / name
+                data = path.read_bytes()
+                if (len(data) != member["length"] or hashlib.sha256(data).hexdigest() != member["sha256"]
+                        or inspect_member(path) != (member["fingerprint"], member["bytes"])):
+                    raise ValueError("Corrupt touch update " + name)
+                replacements["assets/" + name] = data
+            replacements["assets/" + delta_name] = delta_data
+            if (manifest.get("version") != 1 or covered != {row["sha1"] for row in charts["entries"]}
                     or not manifest.get("shards")):
                 raise ValueError("The prepared tracks do not cover the bundled Phigros catalog")
             replacements["assets/" + source_name] = source
             replacements["assets/" + catalog_name] = catalog
+        if code >= 11011:
+            receipt = "phigros-cloud-release-v1.json"
+            replacements["assets/" + receipt] = (ROOT / "patch/assets" / receipt).read_bytes()
         all_classes=set()
         with ZipFile(base) as original:
             for name in original.namelist():

@@ -19,6 +19,19 @@ import org.json.JSONObject;
 final class CloudPlanSource {
     static final String INDEX="phigros-cloud-plans-v1.json";
     private static JSONObject manifest;
+    private static JSONObject updates;
+
+    // The base index must stay byte-identical for legacy range downloads.
+    private static synchronized JSONObject bundled(Context context,String key)throws Exception{
+        if(updates==null){
+            byte[] bytes=ExternalCharts.read(context.getAssets().open("phigros-cloud-delta-v1.json"),1024*1024);
+            JSONObject delta=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
+            if(!index(context).getString("chartCommit").equals(delta.getString("baseCommit")))
+                throw new IOException(words("触点更新版本不匹配","Incompatible touch update"));
+            updates=delta.getJSONObject("entries");
+        }
+        return updates.optJSONObject(key);
+    }
     private static String indexDigest;
     private static int indexBytes;
     private static volatile long driveUnavailableUntil;
@@ -52,7 +65,10 @@ final class CloudPlanSource {
                 &&!OfflineCloudPlans.isPublicPackUrl(new java.net.URI(feijipanPack)))
             throw new IOException(words("小飞机触点直链无效","Invalid Feijipan touch pack link"));
         JSONObject index=index(context);
-        JSONObject plan=index.getJSONObject("entries").optJSONObject(entry.getString("sha1"));
+        String key=entry.getString("sha1");
+        JSONObject plan=index.getJSONObject("entries").optJSONObject(key);
+        boolean local=plan==null;
+        if(local)plan=bundled(context,key);
         if(plan==null)throw new IOException(words("这张谱面没有对应的云端触点，请在 Swordalt 谱库准备谱面。",
                 "No published touch track matches this chart. Prepare it in the Swordalt library."));
         String fingerprint=plan.getString("fingerprint");
@@ -62,10 +78,18 @@ final class CloudPlanSource {
 
         PreparedChartStore.checkCloudProfile(context);
         int length=plan.getInt("length"),size=plan.getInt("bytes");
-        long offset=plan.getLong("offset");
+
         String sha=plan.getString("sha256");
         if(size<=0||size>65*1024*1024||!sha.matches("[0-9a-f]{64}"))
             throw new IOException(words("云端谱面校验信息无效","Invalid cloud chart verification data"));
+        if(local){
+            if(length<=0||length>16*1024*1024||!key.matches("[0-9a-f]{40}"))throw new IOException("Invalid touch update");
+            byte[] data=ExternalCharts.read(context.getAssets().open("touch-"+key+".bin"),length);
+            if(data.length!=length)throw new IOException("Truncated touch update");
+            verifyMember(data,sha);
+            return install(context,fingerprint,data,size,cancel);
+        }
+        long offset=plan.getLong("offset");
         int number=plan.getInt("shard");
         JSONObject shard=index.getJSONArray("shards").getJSONObject(number);
         String id=shard.optString("drive");
@@ -106,6 +130,11 @@ final class CloudPlanSource {
             }
         }
         if(bytes==null)bytes=download(shard.getString("github"),offset,length,sha,cancel);
+        return install(context,fingerprint,bytes,size,cancel);
+    }
+
+    private static Chart install(Context context,String fingerprint,byte[] bytes,int size,AtomicBoolean cancel)throws Exception{
+        ChartDownload.check(cancel);
         try(InputStream input=new GZIPInputStream(new ByteArrayInputStream(bytes))){
             Chart chart=PreparedChartStore.installCloud(context,fingerprint,input,size,cancel);
             ChartDownload.check(cancel);

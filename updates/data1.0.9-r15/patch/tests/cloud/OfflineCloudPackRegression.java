@@ -24,7 +24,7 @@ import org.json.*;
 /** Offline installation and playback through the actual APK. Run in its own JVM to intercept every HTTP request. */
 public final class OfflineCloudPackRegression {
     private static final String INDEX = "phigros-cloud-plans-v1.json";
-    private enum Fault { TRUNCATE, CHANGE_BYTE, CANCEL }
+    private enum Fault { TRUNCATE, CHANGE_BYTE, CHANGE_PAYLOAD, CANCEL }
 
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -43,6 +43,12 @@ public final class OfflineCloudPackRegression {
                 int count = super.read(bytes, off, len);
                 if (count > 0) {
                     if (fault == Fault.CHANGE_BYTE && pos + count == size) bytes[off + count - 1] ^= 1;
+                    // Alter the last shard instead of the ZIP footer, covering
+                    // update-specific validation before the final pack digest.
+                    long change = size - 128 * 1024;
+                    if (fault == Fault.CHANGE_PAYLOAD && pos <= change && pos + count > change) {
+                        bytes[off + (int)(change - pos)] ^= 1;
+                    }
                     pos += count;
                     if (fault == Fault.CANCEL && pos >= 1024 * 1024) cancel.set(true);
                 }
@@ -118,6 +124,45 @@ public final class OfflineCloudPackRegression {
         throw new AssertionError("Desultory Signals AT missing from the catalog");
     }
 
+    // Run without the base pack and with all networking disabled. A stale
+    // manifest or accidental fallback to the old SHA must fail this test.
+    private static void checkUpdates(Context ctx, JSONObject base, AtomicBoolean hidePayloads) throws Exception {
+        JSONObject catalog=new JSONObject(new String(ExternalCharts.read(
+                ctx.getAssets().open(SwordaltSource.ASSET),4*1024*1024),StandardCharsets.UTF_8));
+        check("4.1.0.1".equals(catalog.getString("version")),"Wrong chart revision");
+        Map<String,Integer> expected=new HashMap<>();
+        expected.put("OMG.DopamnevszEnsEn.0/IN.json",951);
+        expected.put("STARGAZERS.proxime.0/HD.json",885);
+        expected.put("STARGAZERS.proxime.0/IN.json",1731);
+        expected.put("STARGAZERS.proxime.0/AT.json",1908);
+        JSONArray rows=catalog.getJSONArray("entries");
+        check(rows.length()==1065,"Incomplete catalog");
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            String path=row.getString("path");
+            Integer count=expected.remove(path);
+            boolean prior=base.getJSONObject("entries").has(row.getString("sha1"));
+            check(prior==(count==null),"Unexpected update "+path);
+            if(count==null)continue;
+            catalog.put("phiscriptCloudPlans", 1);
+            for (String source : new String[]{"", "https://share.feijipan.com/s/tbfjmtpP"}) {
+                catalog.put("phiscriptFeijipanPack", source);
+                GesturePlan.clearPrepared();
+                // The first pass must load the bundled update. On the second
+                // pass only the saved per-device cache is available.
+                hidePayloads.set(!source.isEmpty());
+                try {
+                    Chart chart = SwordaltSource.loadChart(ctx, catalog, row, new AtomicBoolean(false));
+                    check(chart.getNotes().size() == count, "Wrong timeline for " + path);
+                } finally {
+                    hidePayloads.set(false);
+                }
+            }
+        }
+        check(expected.isEmpty(),"Missing updated charts");
+        System.out.println("PASS 4.1.0.1: 1061 base charts plus 4 bundled updates without network or offline pack");
+    }
+
     private static long preparedFiles(Path root) throws IOException {
         try (Stream<Path> all = Files.walk(root)) {
             return all.filter(path -> path.toString().endsWith(".ptg")).count();
@@ -126,7 +171,8 @@ public final class OfflineCloudPackRegression {
 
     public static void main(String[] args) throws Exception {
         Path pack = Paths.get(args[1]);
-        check(Files.size(pack) == 433403067L, "Expected the published touch ZIP");
+        boolean releasePack = args.length >= 3 && "--release".equals(args[2]);
+        if (!releasePack) check(Files.size(pack) == 433403067L, "Expected the legacy touch ZIP");
         URL.setURLStreamHandlerFactory(protocol -> {
             if (!"https".equals(protocol) && !"http".equals(protocol)) return null;
             return new URLStreamHandler() {
@@ -140,8 +186,12 @@ public final class OfflineCloudPackRegression {
         AppSettings.smart = AppSettings.catchDrags = AppSettings.flicks = AppSettings.combos = true;
         AppSettings.edges = AppSettings.inward = true;
         try (ZipFile apk = new ZipFile(args[0])) {
+            final AtomicBoolean hidePayloads = new AtomicBoolean(false);
             final AssetManager assets = new AssetManager() {
                 @Override public InputStream open(String name) throws IOException {
+                    if (hidePayloads.get() && name.startsWith("touch-"))
+                        throw new AssertionError("Device cache missed for " + name);
+                    if (apk.getEntry("assets/" + name) == null) throw new FileNotFoundException(name);
                     return apk.getInputStream(apk.getEntry("assets/" + name));
                 }
             };
@@ -161,6 +211,12 @@ public final class OfflineCloudPackRegression {
                     };
                 }
             };
+            if (releasePack) {
+                JSONObject receipt = new JSONObject(new String(ExternalCharts.read(
+                        assets.open("phigros-cloud-release-v1.json"), 65536), StandardCharsets.UTF_8));
+                check(Files.size(pack) == receipt.getLong("packBytes"), "Expected the 4.1.0.1 touch ZIP");
+                check(apk.getEntry("assets/phigros-cloud-delta-v1.json") != null, "Missing release update");
+            }
             byte[] raw;
             try (InputStream input = assets.open(INDEX)) { raw = ExternalCharts.read(input, 4 * 1024 * 1024); }
             String hash = PreparedChartStore.digest(raw);
@@ -196,8 +252,11 @@ public final class OfflineCloudPackRegression {
             check(preparedFiles(root) > 0, "Cold playback did not persist chart tracks");
             GesturePlan.clearPrepared();
             Files.move(store, directory.resolve("saved-pack.bin"));
+            if (apk.getEntry("assets/phigros-cloud-delta-v1.json") != null) {
+                checkUpdates(ctx, index, hidePayloads);
+            }
             loadSong(ctx);
-            System.out.println("PASS offline ZIP: 1065 charts, all 33 shard digests and random reads, corrupt/truncated/cancelled replacement, network-blocked cold and cached playback (2026 notes / 160 noise areas).");
+            System.out.println("PASS " + (releasePack ? "4.1.0.1" : "4.1.0") + " offline ZIP: 1065 charts, all 33 installed shard digests and random reads, corrupt/truncated/cancelled replacement, network-blocked cold and cached playback (2026 notes / 160 noise areas).");
         } finally {
             try (Stream<Path> all = Files.walk(root)) {
                 Path[] files = all.sorted(Comparator.reverseOrder()).toArray(Path[]::new);

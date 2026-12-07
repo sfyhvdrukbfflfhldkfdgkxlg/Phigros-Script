@@ -54,7 +54,7 @@ final class OfflineCloudPlans {
     }
 
     private static final class PackageStream extends DigestInputStream {
-        long bytes;
+        long bytes, limit=ZIP_BYTES;
         PackageStream(InputStream in) throws Exception {super(in,MessageDigest.getInstance("SHA-256"));}
         @Override public int read() throws IOException {
             int value=super.read();if(value>=0)count(1);return value;
@@ -64,7 +64,7 @@ final class OfflineCloudPlans {
         }
         private void count(int n)throws IOException {
             bytes+=n;
-            if(bytes>ZIP_BYTES)throw invalid();
+            if(bytes>limit)throw invalid();
         }
     }
 
@@ -72,7 +72,10 @@ final class OfflineCloudPlans {
             "The offline touch pack is incomplete or failed verification. Select the complete ZIP again."));}
 
     private static boolean matches(MessageDigest digest,String hex){
-        byte[] bytes=digest.digest();
+        return sameDigest(digest.digest(),hex);
+    }
+
+    private static boolean sameDigest(byte[] bytes,String hex){
         if(hex.length()!=2*bytes.length)return false;
         for(int i=0;i<bytes.length;i++){
             int n=(Character.digit(hex.charAt(2*i),16)<<4)|Character.digit(hex.charAt(2*i+1),16);
@@ -86,6 +89,12 @@ final class OfflineCloudPlans {
             ChartDownload.check(cancel);
             String hash=CloudPlanSource.indexHash(ctx);
             JSONArray shards=CloudPlanSource.index(ctx).getJSONArray("shards");
+            JSONObject receipt=null;
+            try(InputStream source=ctx.getAssets().open("phigros-cloud-release-v1.json")){
+                receipt=new JSONObject(new String(ExternalCharts.read(source,65536),java.nio.charset.StandardCharsets.UTF_8));
+            }catch(FileNotFoundException legacy){/* Older signed APK without the 4.1.0.1 receipt. */}
+            long expectedBytes=ZIP_BYTES;
+            String expectedZip=ZIP_SHA;
             File target=file(ctx,hash),dir=target.getParentFile();
             if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException(words("无法创建离线触点目录","Could not create the offline touch directory"));
             File staging=new File(dir,hash+".importing");
@@ -100,12 +109,33 @@ final class OfflineCloudPlans {
                 try(RandomAccessFile out=new RandomAccessFile(staging,"rw");
                     ZipInputStream zip=new ZipInputStream(new BufferedInputStream(raw,65536))){
                     out.setLength(0);
+                    // Both deterministic pack formats put the index first. Pin its exact digest
+                    // before choosing the shard count, byte budget or archive digest.
+                    ZipEntry first=zip.getNextEntry();
+                    if(first==null||first.isDirectory()||!CloudPlanSource.INDEX.equals(first.getName()))throw invalid();
+                    MessageDigest indexDigest=MessageDigest.getInstance("SHA-256");
+                    byte[] indexBlock=new byte[16384];int nIndex,totalIndex=0;
+                    while((nIndex=zip.read(indexBlock))!=-1){
+                        ChartDownload.check(cancel);totalIndex+=nIndex;
+                        if(totalIndex>4*1024*1024)throw invalid();
+                        indexDigest.update(indexBlock,0,nIndex);
+                    }
+                    byte[] indexSha=indexDigest.digest();
+                    boolean updated=receipt!=null && sameDigest(indexSha,receipt.getString("indexSha256"));
+                    if(!updated&&!sameDigest(indexSha,hash))throw invalid();
+                    if(updated){
+                        raw.limit=expectedBytes=receipt.getLong("packBytes");
+                        expectedZip=receipt.getString("packSha256");
+                    }
+                    zip.closeEntry();
                     Set<String> seen=new HashSet<>();byte[] buffer=new byte[65536];ZipEntry entry;
                     while((entry=zip.getNextEntry())!=null){
                         ChartDownload.check(cancel);
                         String name=entry.getName();Integer number=numbers.get(name);
-                        if(entry.isDirectory()||!seen.add(name)||(number==null&&!CloudPlanSource.INDEX.equals(name)))throw invalid();
-                        String expected=hash;long limit=4*1024*1024;
+                        boolean bundled=updated && name.equals(receipt.getString("shardName"));
+                        if(entry.isDirectory()||!seen.add(name)||(number==null&&!bundled))throw invalid();
+                        String expected=bundled?receipt.getString("shardSha256"):hash;
+                        long limit=bundled?receipt.getLong("shardBytes"):0;
                         if(number!=null){
                             JSONObject shard=shards.getJSONObject(number);
                             expected=shard.getString("sha256");limit=shard.getLong("bytes");out.seek(offsets[number]);
@@ -115,13 +145,13 @@ final class OfflineCloudPlans {
                             ChartDownload.check(cancel);size+=n;if(size>limit)throw invalid();
                             digest.update(buffer,0,n);if(number!=null)out.write(buffer,0,n);
                         }
-                        if((number!=null&&size!=limit)||!matches(digest,expected))throw invalid();
+                        if(size!=limit||!matches(digest,expected))throw invalid();
                         zip.closeEntry();
                     }
-                    if(seen.size()!=shards.length()+1||out.length()!=offsets[shards.length()])throw invalid();
+                    if(seen.size()!=shards.length()+(updated?1:0)||out.length()!=offsets[shards.length()])throw invalid();
                     // The ZIP reader can stop at the central directory. Include every remaining byte in the package hash.
                     while(raw.read(buffer)!=-1)ChartDownload.check(cancel);
-                    if(raw.bytes!=ZIP_BYTES||!matches(raw.getMessageDigest(),ZIP_SHA))throw invalid();
+                    if(raw.bytes!=expectedBytes||!matches(raw.getMessageDigest(),expectedZip))throw invalid();
                     out.getFD().sync();
                 }
                 ChartDownload.check(cancel);

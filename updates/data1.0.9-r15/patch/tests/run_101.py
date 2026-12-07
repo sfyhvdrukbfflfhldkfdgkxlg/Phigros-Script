@@ -17,7 +17,7 @@ CLOUD_INDEXES = {
 }
 
 
-def check_identity(apk, name, code):
+def check_identity(apk, name, code, indexes=CLOUD_INDEXES):
     with ZipFile(apk) as archive:
         manifest = archive.read("AndroidManifest.xml")
         versions = inspect(manifest)[1]
@@ -25,7 +25,7 @@ def check_identity(apk, name, code):
         package = next(attr[4] for node, attrs in semantic_nodes(manifest) if node == "manifest"
                        for attr in attrs if attr[1] == "package")
         assert package == "io.github.phiscript", package
-        for index, expected in CLOUD_INDEXES.items():
+        for index, expected in indexes.items():
             actual = hashlib.sha256(archive.read("assets/" + index)).hexdigest()
             assert actual == expected, f"Unexpected 1.0.0 cloud data in {apk.name}: {index}"
     signer = ROOT / "tools/build-tools/android-15/lib/apksigner.jar"

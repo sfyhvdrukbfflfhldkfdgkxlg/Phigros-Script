@@ -6,11 +6,11 @@
 
 ## 中文
 
-**1.0.2（Android 版本号 11010）** 改进了边缘红键的滑动方向和噪域中的长按轨迹。iQOO 15 通过无障碍触控在 Phira Pro《Desultory Signals》AT Lv.18 取得 **1,000,000 分、2026 全连、零失误**。升级后在「谱库 → 预计算触点 → 准备 Phira / Pro 谱面」重新准备已导入的谱面。[下载 APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.2/PhigrosScript_1.0.2.apk) · [实机回放](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.2/Desultory_Signals_AT18_AP.ppr) · [更新说明](updates/1.0.2/README.md)
+**1.0.3（Android 版本号 11011）** 更新到 Phigros 4.1.0.1 预计算谱库，加快谱面导入与噪域计算。[APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.3/PhigrosScript_1.0.3.apk) · [ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.3/Phigros_Touch_Plans_4.1.0.1.zip) · [Google Drive](https://drive.google.com/drive/folders/1tIyOjMGi0vRKCaYzkJyLzBbxAcHy7_OD) · [小飞机 / Feijipan](https://share.feijipan.com/s/tbfjmtpP) · [更新说明](updates/1.0.3/README.md)
 
 [GitHub 发行版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases) · [data1.1.0 使用与构建](updates/data1.1.0/README.md) · [data1.1.0 验证记录](updates/data1.1.0/TESTING.md)
 
-旧 `data` 版在「检查更新」中看到 `data1.1.4-to-1.0.0` 时，可先覆盖安装官方 1.0.0，再次检查更新至 1.0.2。也可直接下载安装 1.0.2。
+旧 `data` 版在「检查更新」中看到 `data1.1.4-to-1.0.0` 时，可先覆盖安装官方 1.0.0，再次检查更新至 1.0.3。也可直接下载安装 1.0.3。
 
 Phigros 默认使用云端预处理谱库。确认曲目和难度后，首次只下载该谱的时间轴、触点与噪域数据，下次可离线演奏。Phira 与本地导入的谱面在准备阶段生成触点。遇到噪域时保留可安全通过的拖动、长按和红键手势，只调整受阻的路径。
 
@@ -20,15 +20,15 @@ Phira 在线谱库支持曲名识别或编号导入；Phigros 下载、本地导
 
 支持 Root 与无障碍输入。Phigros 谱库可选择「小飞机网盘 · 识别后自动下载」，按难度读取并缓存触点，小飞机不可用时会尝试 GitHub 镜像。也可导入预处理触点 ZIP 或原谱 ZIP。[离线导入说明](updates/1.0.1/README.md)
 
-使用补丁构建脚本生成当前 APK。根目录保留旧版 Alpha Gradle 工程。[1.0.2 构建脚本](updates/data1.0.9-r15/patch/build_102.py) · [1.0.0 发行记录](updates/1.0.0/README.md)
+使用补丁构建脚本生成当前 APK。根目录保留旧版 Alpha Gradle 工程。[1.0.3 构建脚本](updates/data1.0.9-r15/patch/build_103.py) · [1.0.0 发行记录](updates/1.0.0/README.md)
 
 ## English
 
 Phigros Script is an Android chart player for Phigros, Phira and Phira Pro. It recognizes the song and difficulty, then plays the chart using Android accessibility gestures or root touch input. [Download the latest APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/latest)
 
-**1.0.2 (Android version code 11010)** improves edge flicks and hold paths through noise areas. On an iQOO 15, Phira Pro recorded **1,000,000 points and a 2,026-note full combo** on *Desultory Signals* AT Lv.18 using accessibility input. After updating, open **Library → Prepare touch points → Prepare a Phira / Pro chart** to prepare a previously imported chart again. [Download the APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.2/PhigrosScript_1.0.2.apk) · [Device replay](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.2/Desultory_Signals_AT18_AP.ppr) · [Release notes](updates/1.0.2/README.md)
+**1.0.3 (Android version code 11011)** updates the prepared library to Phigros 4.1.0.1 and speeds up chart import and noise-area calculations. [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.3/PhigrosScript_1.0.3.apk) · [ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.3/Phigros_Touch_Plans_4.1.0.1.zip) · [Google Drive](https://drive.google.com/drive/folders/1tIyOjMGi0vRKCaYzkJyLzBbxAcHy7_OD) · [小飞机 / Feijipan](https://share.feijipan.com/s/tbfjmtpP) · [Release notes](updates/1.0.3/README.md)
 
-If **Check for updates** in an older `data` release offers `data1.1.4-to-1.0.0`, install the official 1.0.0 APK it provides. Check again to upgrade to 1.0.2, or install the 1.0.2 APK directly.
+If **Check for updates** in an older `data` release offers `data1.1.4-to-1.0.0`, install the official 1.0.0 APK it provides. Check again to upgrade to 1.0.3, or install the 1.0.3 APK directly.
 
 - **Phigros.** Confirm the song and difficulty to download its timeline, touch coordinates and noise areas. Once cached, the chart can be played offline. In Challenge Mode, the app recalibrates at the start of each of the three songs.
 - **Phira and Phira Pro.** Import a local chart, or find one in the online library by song recognition or chart ID. The app prepares its touch coordinates during import.
