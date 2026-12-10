@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent / "data1_1_1"))
 from publish import REPO, api, check_assets
 from restore import manifest_at, metadata, require, restore
 
-VERSIONS = {"data1.1.3": 11005, "data1.1.3-r2": 11006, "data1.1.3-r3": 11007, "1.0.0": 11008, "1.0.1": 11009, "1.0.2": 11010, "1.0.3": 11011}
+VERSIONS = {"data1.1.3": 11005, "data1.1.3-r2": 11006, "data1.1.3-r3": 11007, "1.0.0": 11008, "1.0.1": 11009, "1.0.2": 11010, "1.0.3": 11011, "1.0.4": 11012}
 TAG = sys.argv[3] if len(sys.argv) > 3 else "data1.1.3"
 CODE = VERSIONS[TAG]
 DATA = Path("updates") / TAG / "release-data"
@@ -54,6 +54,61 @@ def stage_r3_shard(dist):
     return {name: info}
 
 
+def stage_offline_mirror(dist, file_id):
+    """Verify a public full ZIP against the receipt embedded in the signed app."""
+    import hashlib
+    require(re.fullmatch(r"[A-Za-z0-9_-]{12,100}", file_id), "Invalid ZIP file ID")
+    with ZipFile(dist / f"PhigrosScript_{TAG}.apk") as apk:
+        index_name = "phigros-cloud-plans-v1.json"
+        raw = apk.read("assets/" + index_name)
+        receipt = json.loads(apk.read("assets/phigros-cloud-release-v1.json"))
+    index = json.loads(raw)
+    require(metadata(raw)["sha256"] == receipt["indexSha256"], "Signed index SHA mismatch")
+    size = receipt["packBytes"]
+    require(0 < size <= 1024 ** 3 and len(index["entries"]) == 1065 and len(index["shards"]) == 26,
+            "Unexpected ZIP size or chart coverage")
+    url = "https://drive.usercontent.google.com/download?export=download&confirm=t&id=" + file_id
+    path = dist / "offline-drive-download.tmp"
+    digest = hashlib.sha256()
+    try:
+        with path.open("wb") as stream:
+            for start in range(0, size, 8 * 1024 ** 2):
+                end = min(size, start + 8 * 1024 ** 2) - 1
+                request = Request(url, headers={"Range": f"bytes={start}-{end}", "Accept-Encoding": "identity",
+                                                "User-Agent": "PhigrosScript/1.0.4"})
+                for attempt in range(3):
+                    try:
+                        with urlopen(request, timeout=120) as response:
+                            require(response.status == 206 and response.headers.get("Content-Range") ==
+                                    f"bytes {start}-{end}/{size}", "ZIP range mismatch")
+                            block = response.read(end - start + 2)
+                        require(len(block) == end - start + 1, "Short ZIP range")
+                        break
+                    except (TimeoutError, URLError, ValueError):
+                        if attempt == 2:
+                            raise
+                        time.sleep(2 ** attempt)
+                stream.write(block)
+                digest.update(block)
+        require(digest.hexdigest() == receipt["packSha256"], "ZIP differs from signed receipt")
+        assets = {index_name: metadata(raw)}
+        names = [f"phigros-plans-v1-{i:03d}.bin" for i in range(len(index["shards"]))]
+        with ZipFile(path) as package:
+            require(package.namelist() == [index_name, *names] and package.read(index_name) == raw,
+                    "ZIP layout or index mismatch")
+            (dist / index_name).write_bytes(raw)
+            for name, shard in zip(names, index["shards"]):
+                require(shard["github"] == f"https://github.com/{REPO}/releases/download/{TAG}/{name}",
+                        "Unexpected mirror URL")
+                body = package.read(name)
+                assets[name] = metadata(body)
+                require(assets[name] == {"size": shard["bytes"], "sha256": shard["sha256"]}, "Shard mismatch")
+                (dist / name).write_bytes(body)
+        return assets
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def stage_drive_mirrors(dist):
     index_name = "phigros-cloud-plans-v1.json"
     with ZipFile(dist / f"PhigrosScript_{TAG}.apk") as apk:
@@ -82,7 +137,9 @@ def stage_drive_mirrors(dist):
                 time.sleep(2 ** attempt)
         (dist / name).write_bytes(raw)
         assets[name] = info
-    require(len(assets) == 33 and len(index["entries"]) == 1065, "Incomplete 1.0.0 chart library")
+    require(len(index["entries"]) == 1065 and assets, "Incomplete chart library")
+    if TAG == "1.0.0":
+        require(len(assets) == 33, "Incomplete 1.0.0 chart library")
     (dist / index_name).write_bytes(index_bytes)
     assets[index_name] = metadata(index_bytes)
     return assets
@@ -99,8 +156,33 @@ def publish(dist, baseline):
     assets = manifest["assets"].copy()
     if TAG == "data1.1.3-r3":
         assets.update(stage_r3_shard(dist))
-    if TAG == "1.0.0":
+    if TAG == "1.0.4" and os.environ.get("PHIGROS_OFFLINE_PACK_DRIVE_ID"):
+        assets.update(stage_offline_mirror(dist, os.environ["PHIGROS_OFFLINE_PACK_DRIVE_ID"]))
+    elif TAG in ("1.0.0", "1.0.4"):
         assets.update(stage_drive_mirrors(dist))
+    if TAG == "1.0.4":
+        sys.path.insert(0, str(Path(PATCH) / "tools"))
+        from pack_feijipan_plans import pack
+        with ZipFile(dist / f"PhigrosScript_{TAG}.apk") as apk:
+            for name in ("phigros-swordalt-catalog-v1.json", "phigros-cloud-release-v1.json"):
+                raw = apk.read("assets/" + name)
+                (dist / name).write_bytes(raw)
+                assets[name] = metadata(raw)
+        index = json.loads((dist / "phigros-cloud-plans-v1.json").read_bytes())
+        catalog = json.loads((dist / "phigros-swordalt-catalog-v1.json").read_bytes())
+        receipt = json.loads((dist / "phigros-cloud-release-v1.json").read_bytes())
+        require(receipt["indexSha256"] == assets["phigros-cloud-plans-v1.json"]["sha256"] and
+                receipt["indexBytes"] == assets["phigros-cloud-plans-v1.json"]["size"] and
+                receipt["chartCommit"] == index["chartCommit"] == catalog["chartCommit"] and
+                receipt["trajectoryVersion"] == index["trajectoryVersion"] and
+                receipt["planner"] == index["planner"] and
+                set(index["entries"]) == {row["sha1"] for row in catalog["entries"]},
+                "The signed chart catalog, index and receipt disagree")
+        name = receipt["packName"]
+        require(re.fullmatch(r"Phigros_Touch_Plans_[0-9.]+_v[0-9]+\.zip", name), "Invalid pack name")
+        pack(dist, dist / name)
+        assets[name] = {"sha256": receipt["packSha256"], "size": receipt["packBytes"]}
+        require(metadata((dist / name).read_bytes()) == assets[name], "Full ZIP differs from signed receipt")
     if TAG == "1.0.3":
         import shutil
         cloud = Path(os.environ["RUNNER_TEMP"]) / "cloud"
@@ -147,7 +229,7 @@ def publish(dist, baseline):
         api("PATCH", endpoint, body={"draft": False, "make_latest": "true", "body": notes})
     latest = api("GET", "releases/latest")
     previous = {"data1.1.3-r2": "data1.1.3", "data1.1.3-r3": "data1.1.3-r2",
-                "1.0.0": "data1.1.3-r3", "1.0.1": "1.0.0", "1.0.2": "1.0.1", "1.0.3": "1.0.2"}.get(TAG)
+                "1.0.0": "data1.1.3-r3", "1.0.1": "1.0.0", "1.0.2": "1.0.1", "1.0.3": "1.0.2", "1.0.4": "1.0.3"}.get(TAG)
     if latest["id"] != release["id"] and latest["tag_name"] == previous:
         # Resume if the release became public before GitHub marked it latest.
         public = api("GET", endpoint)

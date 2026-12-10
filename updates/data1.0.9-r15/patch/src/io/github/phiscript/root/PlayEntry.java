@@ -17,9 +17,35 @@ public final class PlayEntry {
     private PlayEntry(){}
     public static void choose(Activity a){
         if(RootPanel.blocked(a))return;
-        UiDesign.show(UiDesign.dialog(a,tr("演奏模式")).setItems(io.github.phiscript.i18n.UiText.text(new String[]{
-            tr("Phigros · 自动读谱"),tr("Phira · 谱面演奏"),tr("Phigros · 纯视觉"),tr("Phigros · 手选谱面"),tr("Phira Pro · 谱面演奏"),tr("Phigros · 课题连续校准（三首）")
-        }),(dialog,index)->select(a,index)).setNegativeButton(io.github.phiscript.i18n.UiText.text("取消"),null).create());
+        AppSettings prefs=new AppSettings(a);
+        ModeRouting.Kind kind=ModeRouting.kind(prefs);
+        int active=kind==ModeRouting.Kind.PHIRA
+                ?("org.flos.phirapro".equals(prefs.text("phira_package",""))?4:1)
+                :kind==ModeRouting.Kind.PHIGROS_MANUAL?3
+                :kind==ModeRouting.Kind.VISUAL?2
+                :ModeRouting.course(prefs)?5:0;
+        String[] titles=io.github.phiscript.i18n.UiText.text(new String[]{
+            tr("Phigros · 自动读谱"),tr("Phira · 谱面演奏"),tr("Phigros · 纯视觉"),
+            tr("Phigros · 手选谱面"),tr("Phira Pro · 谱面演奏"),tr("Phigros · 课题连续校准（三首）")
+        });
+        String[] hints=new String[]{
+            UiDesign.words("自动识别曲名难度并点击重试开始","Auto-recognize song, retry and play chart"),
+            UiDesign.words("按所选或联网识别的 Phira 谱面演奏","Play selected or recognized Phira charts"),
+            UiDesign.words("无需谱面，实时视觉识别画面音符","Real-time visual note detection without chart files"),
+            UiDesign.words("从谱库手动指定一首曲目与难度","Manually pick a specific song and difficulty"),
+            UiDesign.words("使用 Phira Pro 客户端演奏谱面","Launch and play charts in Phira Pro"),
+            UiDesign.words("三首课题曲逐首识别并独立校准时钟","Three-song course with per-song recognition & timing")
+        };
+        List<UiDesign.ListItem> items=new ArrayList<>(titles.length);
+        for(int i=0;i<titles.length;i++){
+            items.add(new UiDesign.ListItem(
+                    titles[i],hints[i],
+                    i==active?UiDesign.words("当前","Active"):"",
+                    UiDesign.TONE_ACCENT,null,UiDesign.TONE_NEUTRAL,titles[i]));
+        }
+        UiDesign.showItemPicker(a,tr("演奏模式"),
+                UiDesign.words("选择与当前游戏一致的打谱模式","Choose the playback mode matching your game"),
+                items,false,null,null,index->select(a,index));
     }
     public static void select(Activity a,int index){
         if(index==1||index==4){GameLaunch.phira(a,index==4,false);return;}

@@ -6,7 +6,6 @@ import io.github.phiscript.AppSettings;
 import io.github.phiscript.engine.*;
 import java.util.*;
 import java.io.*;
-import java.security.SecureRandom;
 
 /** Keep each note's prepared random offset stable across hold samples. */
 public final class TapMod {
@@ -42,7 +41,6 @@ public final class TapMod {
     private static volatile float vertical=35,jitter=6,escape=2000;
     private static volatile ContactVariation variation=new ContactVariation(6,3f);
     private static final Map<Chart,Long> salts=Collections.synchronizedMap(new WeakHashMap<Chart,Long>());
-    private static final SecureRandom random=new SecureRandom();
     public static void init(Context c){if(c!=null)app=c.getApplicationContext();reload();}
     /** The editor and both input backends use the same overrides, bounds and defaults. */
     public static final class Settings {
@@ -79,16 +77,16 @@ public final class TapMod {
     }
     private static boolean bool(String s){return "true".equalsIgnoreCase(s)||"1".equals(s)||"yes".equalsIgnoreCase(s)||"on".equalsIgnoreCase(s);}
     private static float value(String s,float d,float lo,float hi){try{float v=Float.parseFloat(s);return Float.isFinite(v)?Math.max(lo,Math.min(hi,v)):d;}catch(Exception e){return d;}}
-    public static void begin(Chart c){reload();salts.put(c,random.nextLong());searchTimeouts.set(0);}
+    public static void begin(Chart c){reload();salts.put(c,ContactVariation.chartSeed(c));searchTimeouts.set(0);}
     /** Exact preparation inputs; changing the safe-gap algorithm invalidates old paths. */
     static ContactVariation contactVariation(){return variation;}
     static String baseSignature(){
-        return "gesture-clearance-v6|"+enabled+"|"+noiseAvoid+"|"+Float.toHexString(enabled?vertical:0)
+        return "gesture-clearance-v7|"+enabled+"|"+noiseAvoid+"|"+Float.toHexString(enabled?vertical:0)
                 +"|"+Float.toHexString(enabled?jitter:0)+"|"+Float.toHexString(noiseAvoid?escape:0)
                 +"|"+(noiseAvoid?guard.backMs:0)+"|"+(noiseAvoid?guard.aheadMs:0)
                 +"|"+preparationEdgeGuard()+"|"+preparationInwardFlick();
     }
-    public static String preparationSignature(){return baseSignature()+"|"+variation.maxDelay+"|"+Float.toHexString(variation.maxDrift);}
+    public static String preparationSignature(){return baseSignature()+"|"+variation.maxDelay+"|"+Float.toHexString(variation.maxDrift)+"|device1";}
     /** The distributed tracks already contain the base offset and note routing.
      * Timing guards and the final delay/drift are applied when installing each legacy track. */
     static boolean supportsCloudRouting(){
@@ -96,11 +94,11 @@ public final class TapMod {
     }
     public static boolean preparationEdgeGuard(){return app==null||new AppSettings(app).flag("gesture_edge_guard",true);}
     public static boolean preparationInwardFlick(){return app==null||new AppSettings(app).flag("gesture_flick_inward",true);}
-    public static long preparationSalt(Chart c){synchronized(salts){Long salt=salts.get(c);if(salt==null){salt=random.nextLong();salts.put(c,salt);}return salt;}}
+    public static long preparationSalt(Chart c){synchronized(salts){Long salt=salts.get(c);if(salt==null){salt=ContactVariation.chartSeed(c);salts.put(c,salt);}return salt;}}
     public static void preparationSalt(Chart c,long salt){synchronized(salts){salts.put(c,salt);}}
     private static long mix(long x){x=(x^(x>>>30))*0xbf58476d1ce4e5b9L;x=(x^(x>>>27))*0x94d049bb133111ebL;return x^(x>>>31);}
     private static double unit(long x){return (mix(x)>>>11)*0x1.0p-53*2-1;}
-    private static long seed(Chart c,Note n){synchronized(salts){Long s=salts.get(c);if(s==null){s=random.nextLong();salts.put(c,s);}return s^Double.doubleToLongBits(n.getTimeSeconds())^mix(Double.doubleToLongBits(n.getPositionX()))^((long)n.getLineIndex()<<17)^(n.getAbove()?31:63);}}
+    private static long seed(Chart c,Note n){synchronized(salts){Long s=salts.get(c);if(s==null){s=ContactVariation.chartSeed(c);salts.put(c,s);}return s^Double.doubleToLongBits(n.getTimeSeconds())^mix(Double.doubleToLongBits(n.getPositionX()))^((long)n.getLineIndex()<<17)^(n.getAbove()?31:63);}}
     private static Point normal(Chart c,Note n,double t,Viewport v){Point p=c.judgeNormal(n,t,v);double m=Math.hypot(p.getX(),p.getY());if(!Double.isFinite(m)||m<1e-9)throw new IllegalStateException(tr("判定线方向无效"));return new Point((float)(p.getX()/m),(float)(p.getY()/m));}
     public static boolean avoids(Chart c){return noiseAvoid&&BlockAreaSet.count(c)>0;}
     private static boolean blocked(Chart c,Viewport v,Point p,double t){return BlockAreaSet.touchesNoise(c,v,p,t);}

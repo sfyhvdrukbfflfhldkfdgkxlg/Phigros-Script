@@ -172,7 +172,8 @@ public final class OfflineCloudPackRegression {
     public static void main(String[] args) throws Exception {
         Path pack = Paths.get(args[1]);
         boolean releasePack = args.length >= 3 && "--release".equals(args[2]);
-        if (!releasePack) check(Files.size(pack) == 433403067L, "Expected the legacy touch ZIP");
+        boolean v4 = args.length >= 3 && "--v4".equals(args[2]);
+        if (!releasePack && !v4) check(Files.size(pack) == 433403067L, "Expected the legacy touch ZIP");
         URL.setURLStreamHandlerFactory(protocol -> {
             if (!"https".equals(protocol) && !"http".equals(protocol)) return null;
             return new URLStreamHandler() {
@@ -211,19 +212,24 @@ public final class OfflineCloudPackRegression {
                     };
                 }
             };
-            if (releasePack) {
+            if (releasePack || v4) {
                 JSONObject receipt = new JSONObject(new String(ExternalCharts.read(
                         assets.open("phigros-cloud-release-v1.json"), 65536), StandardCharsets.UTF_8));
                 check(Files.size(pack) == receipt.getLong("packBytes"), "Expected the 4.1.0.1 touch ZIP");
-                check(apk.getEntry("assets/phigros-cloud-delta-v1.json") != null, "Missing release update");
+                check((apk.getEntry("assets/phigros-cloud-delta-v1.json") != null)==releasePack, "Unexpected delta state");
+                if (v4) check(receipt.getInt("trajectoryVersion")==4, "Wrong release policy");
+
             }
             byte[] raw;
             try (InputStream input = assets.open(INDEX)) { raw = ExternalCharts.read(input, 4 * 1024 * 1024); }
             String hash = PreparedChartStore.digest(raw);
             JSONObject index = new JSONObject(new String(raw, StandardCharsets.UTF_8));
             JSONArray shards = index.getJSONArray("shards");
-            check(shards.length() == 33 && index.getJSONObject("entries").length() == 1065, "Incomplete signed index");
-            Path directory = ctx.getFilesDir().toPath().resolve("phigros-offline-plans-v1");
+            check((v4 ? shards.length()>0 : shards.length()==33) && index.getJSONObject("entries").length()==1065, "Incomplete signed index");
+            if(v4)check(index.getInt("trajectoryVersion")==4 && "gesture-clearance-v7".equals(index.getString("planner")),"Wrong planner");
+            long totalBytes=0;
+            for(int i=0;i<shards.length();i++)totalBytes+=shards.getJSONObject(i).getLong("bytes");
+            Path directory = ctx.getFilesDir().toPath().resolve(v4?"phigros-offline-plans-v4":"phigros-offline-plans-v1");
             Path store = directory.resolve(hash + ".bin");
             Path staging = directory.resolve(hash + ".importing");
             try {
@@ -233,7 +239,7 @@ public final class OfflineCloudPackRegression {
                 check(!Files.exists(store) && !Files.exists(staging), "Invalid first import created a store");
             }
             try (InputStream input = Files.newInputStream(pack)) { OfflineCloudPlans.install(ctx, input, new AtomicBoolean(false)); }
-            check(!Files.exists(staging) && Files.size(store) == 433111854L, "Incomplete committed pack");
+            check(!Files.exists(staging) && Files.size(store) == totalBytes, "Incomplete committed pack");
             checkStore(store, shards);
             for (Fault fault : Fault.values()) {
                 AtomicBoolean cancel = new AtomicBoolean(false);
@@ -243,6 +249,14 @@ public final class OfflineCloudPackRegression {
                 } catch (IOException expected) {
                     check((expected instanceof InterruptedIOException) == (fault == Fault.CANCEL), "Wrong failure for " + fault);
                     check(!Files.exists(staging) && Files.exists(store), "Failed import changed active store");
+                }
+            }
+            if(v4 && args.length>3){
+                try(InputStream input=Files.newInputStream(Paths.get(args[3]))){
+                    OfflineCloudPlans.install(ctx,input,new AtomicBoolean());
+                    throw new AssertionError("Accepted legacy v3 ZIP");
+                }catch(IOException expected){
+                    check(Files.exists(store) && !Files.exists(staging),"Old package corrupted current store");
                 }
             }
             checkStore(store, shards);
@@ -256,7 +270,9 @@ public final class OfflineCloudPackRegression {
                 checkUpdates(ctx, index, hidePayloads);
             }
             loadSong(ctx);
-            System.out.println("PASS " + (releasePack ? "4.1.0.1" : "4.1.0") + " offline ZIP: 1065 charts, all 33 installed shard digests and random reads, corrupt/truncated/cancelled replacement, network-blocked cold and cached playback (2026 notes / 160 noise areas).");
+            System.out.println("PASS offline ZIP, "+index.getJSONObject("entries").length()+" plans, "
+                    +shards.length()+" verified shards, random reads, atomic rejection of bad replacement, "
+                    +"network-blocked cold and cached Desultory Signals AT playback");
         } finally {
             try (Stream<Path> all = Files.walk(root)) {
                 Path[] files = all.sorted(Comparator.reverseOrder()).toArray(Path[]::new);

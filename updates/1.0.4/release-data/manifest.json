@@ -1,0 +1,142 @@
+{
+  "version": "1.0.4",
+  "version_code": 11012,
+  "base_sha256": "d7d38b37f3ba821261c5c9917366c5600d7432c5836a1b8fb4e2b27bba58c5b8",
+  "patch_tree": "ba656a616afe2f3aa166822ab893ddd13cc35582",
+  "assets": {
+    "PhigrosScript_1.0.4.apk": {
+      "size": 48796205,
+      "sha256": "b308e0eddd7fb71c7fccc1c1eebbd419184c5d0b28ddc14b730875070269245e"
+    },
+    "PhigrosScript_1.0.4_Source.zip": {
+      "size": 5029818,
+      "sha256": "529908a77321a9ff680d56d787c00c4129bc312b16643e2c9891e6becc8b7415"
+    }
+  },
+  "parts": [
+    {
+      "size": 196608,
+      "sha256": "437ac1c611b2e3e945eab8866661d60825ead10ed5fc56421f7aa0ec62394634"
+    },
+    {
+      "size": 196608,
+      "sha256": "6748bae74e76f85e3ff6961f919d30bd74601cfc9b9b2784c0ceb62b654bc04e"
+    },
+    {
+      "size": 196608,
+      "sha256": "35ce4dfeb7380a490a2ea14c797c1ade86c1df085903f51d2cc4afcfec7f64a8"
+    },
+    {
+      "size": 196608,
+      "sha256": "c3ed5168e342f7b67f9c3b57661bc1b8d95f257990af48f6e91941d0a57321f4"
+    },
+    {
+      "size": 196608,
+      "sha256": "520e4b86fa084f97dddc94a09b04c538f592a76efae31b4199e0fffe8fa14e37"
+    },
+    {
+      "size": 196608,
+      "sha256": "98622b12219a0c715a416870b68905de257cb6b8dc492fd6db56b163c16f351f"
+    },
+    {
+      "size": 196608,
+      "sha256": "51c42cef359632fa1ec81baa5c38c009c3aef1a3e139f2bb24faf6417892e363"
+    },
+    {
+      "size": 196608,
+      "sha256": "09811276d0d83a1e3cd11e8523347ccf68e7c50cbdddfbebc86f4e1c676285ba"
+    },
+    {
+      "size": 196608,
+      "sha256": "97286930985bce7b6b22cc24b9fc93ee7dbe484aa7869796dbc8df92429a642d"
+    },
+    {
+      "size": 196608,
+      "sha256": "47c50a33583e1ed324c8ff7b435e5175bf933f156ac7ffafbf5ca8e83f2228c1"
+    },
+    {
+      "size": 196608,
+      "sha256": "6a4141ccc6d79e970fc1a1e459d4b1948158eab3849c612c1f46bd3fc2bf6acc"
+    },
+    {
+      "size": 196608,
+      "sha256": "ad102850806750b786d438c72a14115e3a09794da43e1d69a5ee59091f9399fb"
+    },
+    {
+      "size": 196608,
+      "sha256": "fecb48e23b5c60fcf8df79d16a54675a77b3bae693838af840676ff142352aba"
+    },
+    {
+      "size": 196608,
+      "sha256": "1129e77170f25493809a1d9e7218c84c06ded17c1588a8cec9931a79f76b9b27"
+    },
+    {
+      "size": 196608,
+      "sha256": "983349c0e4e63f0e3ecb0fc71bb92001396b02578f8314b9b4ea42c6a4a7bf7e"
+    },
+    {
+      "size": 196608,
+      "sha256": "3efe7cbebea93d56e09c2b9bb6c495017d6dff61c128863ba3a03bdb134493fb"
+    },
+    {
+      "size": 196608,
+      "sha256": "e50fb70c5e7fb88cf1d1314ceea00612172d84268f9cfc5de8d099773934a4bc"
+    },
+    {
+      "size": 196608,
+      "sha256": "6ba1fa30751b2f26bbc595104bfa5e4c8e93f4437cf1056d74880475a4a6ccf2"
+    },
+    {
+      "size": 196608,
+      "sha256": "ffad0443f64017ed2f38fab2858a3931d089160fa110684516ba738be40d1fbf"
+    },
+    {
+      "size": 196608,
+      "sha256": "c74a6e1b66e9bdd0efb703fba56ee22dc4389ea56013b694d6a2e96748aa1c17"
+    },
+    {
+      "size": 196608,
+      "sha256": "dffbd51474cdd536cc7b9c218753a4ad3a6d00d48676c55822bb8c70a5c12034"
+    },
+    {
+      "size": 196608,
+      "sha256": "5d2e800bf2d20d8617d0d4b631c0b681e60250cda9eaeccc7f0065095ec794f5"
+    },
+    {
+      "size": 196608,
+      "sha256": "cf252d9f7aea40f77de906108d3ece8fecc5b609abb067ee7a7f61e0eb33aa61"
+    },
+    {
+      "size": 196608,
+      "sha256": "b8c4650057ccdf362f84535bd52ae4bf2b7bb765f4380562677a705ff4d6b469"
+    },
+    {
+      "size": 196608,
+      "sha256": "64a41a8ba1e9dd1a81c1dc828fe18ae19aaece1f8f9f4d9a282710c848f1f240"
+    },
+    {
+      "size": 196608,
+      "sha256": "bf347a26b74fb0bb2ccbc562f47514865cfa2baa5c36a46d46e4d12ffe5b1dac"
+    },
+    {
+      "size": 196608,
+      "sha256": "e18ed0c58abad69584a472a457195c1cf4e600f75413cc4019f402ffe58d66ff"
+    },
+    {
+      "size": 196608,
+      "sha256": "a2d1015f58431ac51ef8e5bf0b2f9114d5a06b882a40e0a7c7c313049b0bb7af"
+    },
+    {
+      "size": 196608,
+      "sha256": "004cc62e6f850aa3c452dbc66a14f3fffd5629b3e3fb8599a94a7d27d513fdc3"
+    },
+    {
+      "size": 196608,
+      "sha256": "fd117b0561ed75e17e1f1bad254fd0b81fcde82259d12fe9a124eb16680f91ee"
+    },
+    {
+      "size": 132331,
+      "sha256": "55bfdbe0d2c622f206ca5b8987f23ca8de76dfcf083535827bfc45c60d2bc858"
+    }
+  ]
+}

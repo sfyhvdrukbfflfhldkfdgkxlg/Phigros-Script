@@ -134,26 +134,26 @@ public final class RootPanel {
         ChartLibrary library=RuntimeState.INSTANCE.getLibrary();
         if(library==null){message(activity,tr("尚无 Phigros 谱库"),tr("请先点击 Root 一键导入，或使用原有的扫描 / 手动导入 APK 按钮。"));return;}
         java.util.Map<String,String> titles=new java.util.HashMap<>();for(io.github.phiscript.vision.SongCandidate song:library.songs())titles.put(song.getId(),song.getTitle());
-        EditText query=new EditText(activity);query.setSingleLine(true);query.setHint(tr("曲名、歌曲 ID 或难度，留空列出全部"));
-        AlertDialog search=UiDesign.dialog(activity,io.github.phiscript.i18n.UiText.text("筛选 Phigros 谱面")).setView(UiDesign.inputBox(activity,null,query)).setNegativeButton(io.github.phiscript.i18n.UiText.text("取消"),null).setPositiveButton(io.github.phiscript.i18n.UiText.text("查找"),(d,w)->{
-            String text=query.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
-            List<ChartLocation> entries=new ArrayList<>();for(ChartLocation l:library.getLocations())
-                if((titles.getOrDefault(l.getSongId(),l.getAssetKey())+" "+l.getSongId()+" "+l.getDifficulty()).toLowerCase(java.util.Locale.ROOT).contains(text))entries.add(l);
-            Collections.sort(entries,(a,b)->{int song=a.getSongId().compareTo(b.getSongId());return song!=0?song:a.getDifficulty().compareTo(b.getDifficulty());});
-            if(entries.isEmpty()){message(activity,tr("没有匹配谱面"),tr("请换一个曲名、歌曲 ID 或清空筛选。"));return;}
-            String[] labels=new String[entries.size()];for(int i=0;i<labels.length;i++)labels[i]=titles.getOrDefault(entries.get(i).getSongId(),entries.get(i).getAssetKey())+" / "+entries.get(i).getDifficulty();
-            UiDesign.show(UiDesign.dialog(activity,prepare?UiDesign.words("选择要准备的歌曲 / 难度","Choose a song and difficulty to prepare"):io.github.phiscript.i18n.UiText.text("选择与游戏一致的歌曲 / 难度"))
-                .setItems(labels,(dialog,index)->{
-                    if(prepare)PreparedChartsUi.start(activity,library,entries.get(index),labels[index]);
-                    else load(activity,library,entries.get(index));
-                }).setNegativeButton(io.github.phiscript.i18n.UiText.text("取消"),null).create());
-        }).create();
-        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        query.setOnEditorActionListener((view,action,event)->{
-            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)return false;
-            return search.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-        });
-        UiDesign.show(search);
+        List<ChartLocation> entries=new ArrayList<>(library.getLocations());
+        Collections.sort(entries,(a,b)->{int song=a.getSongId().compareTo(b.getSongId());return song!=0?song:a.getDifficulty().compareTo(b.getDifficulty());});
+        if(entries.isEmpty()){message(activity,tr("没有匹配谱面"),tr("请换一个曲名、歌曲 ID 或清空筛选。"));return;}
+        List<UiDesign.ListItem> items=new ArrayList<>(entries.size());
+        for(ChartLocation l:entries){
+            String songTitle=titles.getOrDefault(l.getSongId(),l.getAssetKey());
+            items.add(new UiDesign.ListItem(
+                    songTitle,l.getSongId(),l.getDifficulty(),UiDesign.difficultyTone(l.getDifficulty()),
+                    null,UiDesign.TONE_NEUTRAL,songTitle+" "+l.getSongId()+" "+l.getDifficulty()));
+        }
+        UiDesign.showItemPicker(activity,
+                prepare?UiDesign.words("选择要准备的歌曲 / 难度","Choose a song and difficulty to prepare"):io.github.phiscript.i18n.UiText.text("选择与游戏一致的歌曲 / 难度"),
+                prepare?UiDesign.words("选择需要预计算触点的谱面","Select a chart to prepare touch points"):UiDesign.words("选择目标曲目和难度后启动打谱","Select the matching song and difficulty to start"),
+                items,true,tr("曲名、歌曲 ID 或难度，留空列出全部"),tr("请换一个曲名、歌曲 ID 或清空筛选。"),
+                index->{
+                    ChartLocation chosen=entries.get(index);
+                    String label=titles.getOrDefault(chosen.getSongId(),chosen.getAssetKey())+" / "+chosen.getDifficulty();
+                    if(prepare)PreparedChartsUi.start(activity,library,chosen,label);
+                    else load(activity,library,chosen);
+                });
     }
     private static void load(Activity activity,ChartLibrary library,ChartLocation location){
         if(blocked(activity))return;

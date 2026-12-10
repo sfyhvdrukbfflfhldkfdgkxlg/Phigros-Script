@@ -6,36 +6,36 @@
 
 ## 中文
 
-**1.0.3（Android 版本号 11011）** 更新到 Phigros 4.1.0.1 预计算谱库，加快谱面导入与噪域计算。[APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.3/PhigrosScript_1.0.3.apk) · [ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.3/Phigros_Touch_Plans_4.1.0.1.zip) · [Google Drive](https://drive.google.com/drive/folders/1tIyOjMGi0vRKCaYzkJyLzBbxAcHy7_OD) · [小飞机 / Feijipan](https://share.feijipan.com/s/tbfjmtpP) · [更新说明](updates/1.0.3/README.md)
+**1.0.4（Android 版本号 11012）** 更新多触点计算、噪域避让与导航界面，含 1,065 张重新计算的谱面。[APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.4/PhigrosScript_1.0.4.apk) · [ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.4/Phigros_Touch_Plans_4.1.0.1_v4.zip) · [Google Drive](https://drive.google.com/drive/folders/1R4Ew_s93izRmsbUwr4K1x2eBGG3meuiw) · [小飞机 / Feijipan](https://share.feijipan.com/s/tbfjmtpP) · [更新说明](updates/1.0.4/README.md)
 
 [GitHub 发行版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases) · [data1.1.0 使用与构建](updates/data1.1.0/README.md) · [data1.1.0 验证记录](updates/data1.1.0/TESTING.md)
 
-旧 `data` 版在「检查更新」中看到 `data1.1.4-to-1.0.0` 时，可先覆盖安装官方 1.0.0，再次检查更新至 1.0.3。也可直接下载安装 1.0.3。
+旧 `data` 版在「检查更新」中看到 `data1.1.4-to-1.0.0` 时，可先覆盖安装官方 1.0.0，再次检查更新至 1.0.4。也可直接下载安装 1.0.4。
 
 Phigros 默认使用云端预处理谱库。确认曲目和难度后，首次只下载该谱的时间轴、触点与噪域数据，下次可离线演奏。Phira 与本地导入的谱面在准备阶段生成触点。遇到噪域时保留可安全通过的拖动、长按和红键手势，只调整受阻的路径。
 
-Phira 在线谱库支持曲名识别或编号导入；Phigros 下载、本地导入删除与 Phira 管理并列显示。课题模式三首歌逐首校准；录屏提供 720p / 1080p、30 / 60fps 档位。界面采用统一卡片与图标，自定义动效统一线性，演奏时停止动效。
+Phira 在线谱库支持曲名识别或编号导入；Phigros 下载、本地导入删除与 Phira 管理并列显示。课题模式三首歌逐首校准；录屏提供 720p / 1080p、30 / 60fps 档位。界面采用统一卡片与图标，支持弹簧动效与减少动态效果，演奏时停止动效。
 
 打开「演奏 → 画质与声音」，启用「录制游戏声音」并保存，首次使用时允许系统录音权限。Android 10 及以上可录制当前游戏允许捕获的内部声音。手动和自动录屏共用此设置。游戏限制捕获或没有可用音轨时，仍会保存视频。可从「最近录屏」查看成片。
 
-支持 Root 与无障碍输入。Phigros 谱库可选择「小飞机网盘 · 识别后自动下载」，按难度读取并缓存触点，小飞机不可用时会尝试 GitHub 镜像。也可导入预处理触点 ZIP 或原谱 ZIP。[离线导入说明](updates/1.0.1/README.md)
+支持 Root 与无障碍输入。Phigros 谱库可选择「小飞机网盘 · 识别后自动下载」，按难度读取并缓存触点，小飞机不可用时会尝试 GitHub 镜像。小飞机目录尚待维护者上传本版。也可导入预处理触点 ZIP 或原谱 ZIP。[离线导入说明](updates/1.0.1/README.md)
 
-使用补丁构建脚本生成当前 APK。根目录保留旧版 Alpha Gradle 工程。[1.0.3 构建脚本](updates/data1.0.9-r15/patch/build_103.py) · [1.0.0 发行记录](updates/1.0.0/README.md)
+使用补丁构建脚本生成当前 APK。根目录保留旧版 Alpha Gradle 工程。[1.0.4 构建脚本](updates/data1.0.9-r15/patch/build_104.py) · [1.0.0 发行记录](updates/1.0.0/README.md)
 
 ## English
 
 Phigros Script is an Android chart player for Phigros, Phira and Phira Pro. It recognizes the song and difficulty, then plays the chart using Android accessibility gestures or root touch input. [Download the latest APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/latest)
 
-**1.0.3 (Android version code 11011)** updates the prepared library to Phigros 4.1.0.1 and speeds up chart import and noise-area calculations. [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.3/PhigrosScript_1.0.3.apk) · [ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.3/Phigros_Touch_Plans_4.1.0.1.zip) · [Google Drive](https://drive.google.com/drive/folders/1tIyOjMGi0vRKCaYzkJyLzBbxAcHy7_OD) · [小飞机 / Feijipan](https://share.feijipan.com/s/tbfjmtpP) · [Release notes](updates/1.0.3/README.md)
+**1.0.4 (Android version code 11012)** updates drag matching, hold tracking and app navigation. Its prepared library includes 1,065 recalculated charts. [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.4/PhigrosScript_1.0.4.apk) · [ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.4/Phigros_Touch_Plans_4.1.0.1_v4.zip) · [Google Drive](https://drive.google.com/drive/folders/1R4Ew_s93izRmsbUwr4K1x2eBGG3meuiw) · [小飞机 / Feijipan](https://share.feijipan.com/s/tbfjmtpP) · [Release notes](updates/1.0.4/README.md)
 
-If **Check for updates** in an older `data` release offers `data1.1.4-to-1.0.0`, install the official 1.0.0 APK it provides. Check again to upgrade to 1.0.3, or install the 1.0.3 APK directly.
+If **Check for updates** in an older `data` release offers `data1.1.4-to-1.0.0`, install the official 1.0.0 APK it provides. Check again to upgrade to 1.0.4, or install the 1.0.4 APK directly.
 
 - **Phigros.** Confirm the song and difficulty to download its timeline, touch coordinates and noise areas. Once cached, the chart can be played offline. In Challenge Mode, the app recalibrates at the start of each of the three songs.
 - **Phira and Phira Pro.** Import a local chart, or find one in the online library by song recognition or chart ID. The app prepares its touch coordinates during import.
 - **Timing and recording.** The default retry delay is 1,700 ms for Phigros and 715 ms for Phira. Phira's chart offset is excluded by default. Recording supports 720p or 1080p at 30 or 60 fps.
 - **Game audio.** Open **Performance → Video & audio**, enable **Record game audio**, tap **Save**, and allow the audio permission. On Android 10 and later, both recording modes can include the active game's internal audio when the game permits capture. If audio is unavailable, the app saves the video. Open **Recent recordings** to view it.
 
-The Phigros library can download the selected difficulty from Feijipan and cache it for offline play. It can also read the offline touch-plan or source-chart ZIP. [Offline import guide](updates/1.0.1/README.md)
+The Phigros library can download a single difficulty and cache it for offline play. The maintainer will update the Feijipan mirror separately. The app can use the GitHub mirror in the meantime. It can also read the offline touch-plan or source-chart ZIP. [Offline import guide](updates/1.0.1/README.md)
 
 <details>
 <summary>原 Alpha 版本说明</summary>

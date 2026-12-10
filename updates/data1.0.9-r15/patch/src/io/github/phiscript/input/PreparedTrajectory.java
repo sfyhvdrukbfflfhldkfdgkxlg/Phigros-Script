@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Dense, physical-pixel trajectories. Invalid samples and unsafe connections
  * are explicit; lookup never evaluates a chart or searches a noise region. */
 public final class PreparedTrajectory {
-    public static final int VERSION=3,STEP_MS=4,MAX_SAMPLES=2500000,MAX_BYTES=40*1024*1024;
+    public static final int VERSION=4,STEP_MS=4,MAX_SAMPLES=2500000,MAX_BYTES=40*1024*1024;
     static final int MAGIC=0x50544731;
     final IdentityHashMap<TouchEvent,Track> tracks=new IdentityHashMap<>();
     final String settings;final long salt;final Viewport view;final TouchBounds bounds;
@@ -177,6 +177,8 @@ public final class PreparedTrajectory {
                 cancelled(cancel);Point p=null;boolean connected=false;
                 try{bounded[0]=false;p=safety.preparePoint(plan,chart,event,t,view,screen,bounded,prior,priorAt);connected=prior!=null;}
                 catch(TapMod.NoSafePoint blocked){
+                    if(prior!=null || i==0)System.err.println("Gesture conflict note="+event.getNote().getId()
+                            +" timeMs="+t+" reason=no safe connection: "+blocked.getMessage());
                     try{bounded[0]=false;p=safety.preparePoint(plan,chart,event,t,view,screen,bounded,null,t);}
                     catch(TapMod.NoSafePoint noPoint){/* Invalid samples remain explicit. */}
                 }
@@ -215,8 +217,55 @@ public final class PreparedTrajectory {
     }
     static void cancelled(AtomicBoolean cancel){if(Thread.currentThread().isInterrupted()||cancel!=null&&cancel.get())throw new IllegalStateException(tr("谱面轨迹预计算已取消"));}
 
-    /** Commit device-specific timing, vertical translation, and hold anchoring only once. */
+    /** Bake changes that require original judge lines and grouped-route membership. */
+    GesturePlan finishGeometry(Chart chart,GesturePlan raw,AtomicBoolean cancel){
+        List<TouchEvent> events=new ArrayList<>(raw.events);
+        for(TouchEvent event:events){
+            cancelled(cancel);
+            Track track=tracks.get(event);
+            ContactPlanner.Route route=raw.routes.get(event);
+            boolean anchored=(route!=null&&route.uses==1)&&HoldOscillation.stabilize(chart,view,event,
+                    track.flick,track.x,track.y,track.connected,track.start,cancel,true);
+            if(event.getNote().getType()==1&&!track.continuous&&!track.flick&&TapMod.avoids(chart)
+                    &&BlockAreaSet.overlaps(chart,track.start-TapMod.noiseLookBackMs(),event.getEndMs()+TapMod.noiseLookAheadMs())
+                    &&Float.isFinite(track.x[0])){
+                // Only the head is judged. Store the same contact through UP if its
+                // complete lifetime, including timing guards, clears moving noise.
+                Point head=new Point(track.x[0],track.y[0]);
+                try{
+                    TapMod.segment(chart,view,head,head,track.start,event.getEndMs());
+                    Arrays.fill(track.x,head.getX());
+                    Arrays.fill(track.y,head.getY());
+                    Arrays.fill(track.connected,1,track.connected.length,(byte)1);
+                    anchored=true;
+                }catch(TapMod.NoSafePoint movingEdge){/* Keep the independently checked moving track. */}
+            }
+            if(anchored){
+                for(int k=0;k<track.y.length;k++){
+                    if(!Float.isFinite(track.x[k]))track.aospX[k]=track.aospY[k]=0;
+                    track.prepareAccessibility(k,horizontal,vertical);
+                }
+                BitSet boundaries=new BitSet(track.y.length);
+                for(int time:track.critical)boundaries.set(time-track.start);
+                for(int k=1;k<track.y.length;k++){
+                    if(track.connected[k]==0&&(Float.isFinite(track.x[k-1])||Float.isFinite(track.x[k]))){
+                        boundaries.set(k-1);boundaries.set(k);
+                    }
+                }
+                track.critical=new int[boundaries.cardinality()];
+                int cursor=0;
+                for(int k=boundaries.nextSetBit(0);k>=0;k=boundaries.nextSetBit(k+1))track.critical[cursor++]=track.start+k;
+                track.index();
+            }
+        }
+        if(TapMod.avoids(chart))addHoldHandoffs(chart,events,cancel);
+        int[] metrics={raw.connectedGroups,raw.connectedNotes,raw.coveredDrags,raw.denseDragSections,raw.denseDragNotes,raw.unavailableNotes};
+        return GesturePlan.fromPrepared(events,metrics,this);
+    }
+
+    /** Commit device-specific timing and vertical translation once, after routing. */
     GesturePlan finishDevice(Chart chart,List<TouchEvent> input,int[] metrics,AtomicBoolean cancel,GesturePlan raw){
+        if(raw!=null)input=finishGeometry(chart,raw,cancel).events;
         ContactVariation variation=TapMod.contactVariation();
         long seed=ContactVariation.chartSeed(chart);
         NavigableSet<Long> starts=new TreeSet<>();
@@ -243,47 +292,16 @@ public final class PreparedTrajectory {
                 for(int k=0;k<track.critical.length;k++)track.critical[k]+=delay;
                 float dy=offsets[j];
                 if(dy!=0)for(int k=0;k<track.y.length;k++)track.y[k]=bounds.y(track.y[k]+dy);
-                ContactPlanner.Route route=raw==null?null:raw.routes.get(before);
-                boolean anchored=(route==null||route.uses==1)&&HoldOscillation.stabilize(chart,view,event,
-                        track.flick,track.x,track.y,track.connected,track.start,cancel,raw!=null);
-                if(event.getNote().getType()==1&&!track.continuous&&!track.flick&&TapMod.avoids(chart)
-                        &&BlockAreaSet.overlaps(chart,track.start-TapMod.noiseLookBackMs(),event.getEndMs()+TapMod.noiseLookAheadMs())
-                        &&Float.isFinite(track.x[0])){
-                    // Only the head is judged. Store the same contact through UP if its
-                    // complete lifetime, including timing guards, clears moving noise.
-                    Point head=new Point(track.x[0],track.y[0]);
-                    try{
-                        TapMod.segment(chart,view,head,head,track.start,event.getEndMs());
-                        Arrays.fill(track.x,head.getX());
-                        Arrays.fill(track.y,head.getY());
-                        Arrays.fill(track.connected,1,track.connected.length,(byte)1);
-                        anchored=true;
-                    }catch(TapMod.NoSafePoint movingEdge){/* Keep the independently checked moving track. */}
-                }
-                if(dy!=0||anchored){
+                if(dy!=0){
                     for(int k=0;k<track.y.length;k++){
                         if(!Float.isFinite(track.x[k]))track.aospX[k]=track.aospY[k]=0;
                         track.prepareAccessibility(k,horizontal,vertical);
                     }
                 }
-                if(anchored){
-                    BitSet boundaries=new BitSet(track.y.length);
-                    for(int time:track.critical)boundaries.set(time-track.start);
-                    for(int k=1;k<track.y.length;k++){
-                        if(track.connected[k]==0&&(Float.isFinite(track.x[k-1])||Float.isFinite(track.x[k]))){
-                            boundaries.set(k-1);boundaries.set(k);
-                        }
-                    }
-                    track.critical=new int[boundaries.cardinality()];
-                    int cursor=0;
-                    for(int k=boundaries.nextSetBit(0);k>=0;k=boundaries.nextSetBit(k+1))track.critical[cursor++]=track.start+k;
-                    track.index();
-                }
                 output.add(event);
             }
             i=end;
         }
-        if(raw!=null && TapMod.avoids(chart))addHoldHandoffs(chart,output,cancel);
         return GesturePlan.fromPrepared(output,metrics,this);
     }
 
@@ -349,7 +367,7 @@ public final class PreparedTrajectory {
     }
 
     private boolean handoffClear(Chart chart,Note note,Point point,int from,int to,AtomicBoolean cancel){
-        // Recheck after clock variation using the original note geometry. A
+        // Certify the overlap against the original moving judge line. A
         // candidate safe inside a mask opening can still miss a rotating lane.
         for(long t=from;t<=to;t++){
             cancelled(cancel);
@@ -494,13 +512,16 @@ public final class PreparedTrajectory {
         readPrepared(null,profile,view,bounds,source,length,fingerprint);
     }
     static GesturePlan readPrepared(Chart chart,GestureProfile profile,Viewport view,TouchBounds bounds,InputStream source,long length,String fingerprint)throws IOException{
-        return readPrepared(chart,profile,view,bounds,source,length,fingerprint,null,null,null);
+        return readPrepared(chart,profile,view,bounds,source,length,fingerprint,null,null,null,false);
+    }
+    static GesturePlan inspectPortable(Chart chart,InputStream source,long length,GestureProfile profile,Viewport view,TouchBounds bounds,String fingerprint)throws IOException{
+        return readPrepared(chart,profile,view,bounds,source,length,fingerprint,null,null,null,true);
     }
     /** The archive has already routed each touch. Convert its reference pixels once during the download. */
     static GesturePlan readCloud(Chart chart,GestureProfile profile,Viewport reference,TouchBounds referenceBounds,InputStream source,long length,String fingerprint,Viewport view,TouchBounds bounds,AtomicBoolean cancel)throws IOException{
-        return readPrepared(chart,profile,reference,referenceBounds,source,length,fingerprint,view,bounds,cancel);
+        return readPrepared(chart,profile,reference,referenceBounds,source,length,fingerprint,view,bounds,cancel,true);
     }
-    private static GesturePlan readPrepared(Chart chart,GestureProfile profile,Viewport view,TouchBounds bounds,InputStream source,long length,String fingerprint,Viewport destination,TouchBounds destinationBounds,AtomicBoolean cancel)throws IOException{
+    private static GesturePlan readPrepared(Chart chart,GestureProfile profile,Viewport view,TouchBounds bounds,InputStream source,long length,String fingerprint,Viewport destination,TouchBounds destinationBounds,AtomicBoolean cancel,boolean portable)throws IOException{
         if(length<64||length>MAX_BYTES)throw new IOException(tr("预计算文件大小无效"));
         BufferedInputStream buffered=new BufferedInputStream(source,16384);
         TrackBody body=new TrackBody(buffered,(int)length-32);
@@ -512,8 +533,8 @@ public final class PreparedTrajectory {
         String settings=in.readUTF();
         long salt=in.readLong();
         String deviceSettings=TapMod.preparationSignature();
-        boolean legacyCloud=destination!=null && PreparedChartStore.LEGACY_CLOUD_SETTINGS.equals(settings);
-        if(!settings.equals(deviceSettings)&&!legacyCloud)throw new IOException(tr("触控设置已改变，需要重新预计算"));
+        String expected=portable?PreparedChartStore.PORTABLE_SETTINGS:deviceSettings;
+        if(!expected.equals(settings))throw new IOException(tr("触控设置已改变，需要重新预计算"));
         ByteArrayOutputStream geometry=new ByteArrayOutputStream();
         writeGeometry(new DataOutputStream(geometry),profile,view,bounds);
         byte[] actual=new byte[geometry.size()];
@@ -537,6 +558,8 @@ public final class PreparedTrajectory {
         ByteBuffer block=ByteBuffer.allocate(SAMPLES_PER_BLOCK*SAMPLE_BYTES);
         long lastStart=Long.MIN_VALUE;
         int total=0,lastId=Integer.MIN_VALUE;
+        boolean project=destination!=null && (!view.equals(destination)||!same(bounds,destinationBounds)
+                ||TapMod.noiseLookBackMs()!=4||TapMod.noiseLookAheadMs()!=12);
         int emptyTracks=0;
         for(int n=0;n<count;n++){
             int id=in.readInt();
@@ -565,7 +588,7 @@ public final class PreparedTrajectory {
             }
             readSamples(in,samples,track,inputX,inputY,block);
             readBoundaries(in,samples,track);
-            if(destination!=null&&!prepared.mapCloudTrack(track,chart,view,legacyCloud,cancel))emptyTracks++;
+            if(project&&!prepared.mapCloudTrack(track,chart,view,true,cancel))emptyTracks++;
             if(track!=null)track.index();
         }
         if(body.remaining!=0)throw new IOException(tr("预计算文件含多余数据"));
@@ -577,10 +600,10 @@ public final class PreparedTrajectory {
                 "本机触控边界内没有可用的云端手势，请在 Swordalt 谱库按本机设置准备这张谱面。",
                 "No cloud gesture fits your touch bounds. Prepare this chart locally in the Swordalt library."));
         TapMod.preparationSalt(chart,salt);
-        if(legacyCloud)return prepared.finishDevice(chart,events,metrics,cancel,null);
+        if(destination!=null)return prepared.finishDevice(chart,events,metrics,cancel,null);
         return GesturePlan.fromPrepared(events,metrics,prepared);
     }
-    private boolean mapCloudTrack(Track track,Chart chart,Viewport source,boolean legacyCloud,AtomicBoolean cancel)throws IOException{
+    private boolean mapCloudTrack(Track track,Chart chart,Viewport source,boolean portableCloud,AtomicBoolean cancel)throws IOException{
         float scaleX=view.getWidth()/source.getWidth(),scaleY=view.getHeight()/source.getHeight();
         boolean hasNoise=TapMod.avoids(chart),previousClipped=false;
         boolean playable=false;
@@ -597,11 +620,11 @@ public final class PreparedTrajectory {
                 long time=(long)track.start+i;
                 // Clipping at a system inset changes the certified segment. Do not publish a
                 // modified contact across a noise region, even if both endpoints remain clear.
-                if((legacyCloud||clipped||previousClipped)&&BlockAreaSet.overlaps(chart,time-1-TapMod.noiseLookBackMs(),time+TapMod.noiseLookAheadMs())){
+                if((portableCloud||clipped||previousClipped)&&BlockAreaSet.overlaps(chart,time-1-TapMod.noiseLookBackMs(),time+TapMod.noiseLookAheadMs())){
                     Point authored=current;
                     boolean safe=TapMod.clearAt(chart,view,current,time/1000.0);
-                    if(!safe || legacyCloud && !track.flick && BlockAreaSet.nearNoise(chart,view,current,time/1000.0)){
-                        current=legacyCloud?nearbyCloudPoint(chart,current,time,safe):null;
+                    if(!safe || portableCloud && !track.flick && BlockAreaSet.nearNoise(chart,view,current,time/1000.0)){
+                        current=portableCloud?nearbyCloudPoint(chart,current,time,safe):null;
                     }
                     if(current==null){
                         track.x[i]=track.y[i]=Float.NaN;
@@ -634,7 +657,7 @@ public final class PreparedTrajectory {
         return playable;
     }
 
-    // Legacy cloud archives contain routed contacts but no moving judge-line normals.
+    // Portable cloud archives contain routed contacts but no moving judge-line normals.
     // Keep repairs local to the authored contact and certify continuity separately.
     private Point nearbyCloudPoint(Chart chart,Point origin,long time,boolean originSafe){
         float step=Math.max(1f,view.getHeight()/216f);
@@ -654,9 +677,15 @@ public final class PreparedTrajectory {
         return fallback;
     }
     static byte[] encode(GesturePlan plan,PreparedTrajectory p,String fingerprint)throws IOException{
+        return encode(plan,p,fingerprint,p.settings);
+    }
+    static byte[] encodePortable(GesturePlan plan,PreparedTrajectory p,String fingerprint)throws IOException{
+        return encode(plan,p,fingerprint,PreparedChartStore.PORTABLE_SETTINGS);
+    }
+    private static byte[] encode(GesturePlan plan,PreparedTrajectory p,String fingerprint,String settings)throws IOException{
         if(fingerprint==null||fingerprint.isEmpty()||fingerprint.length()>512)throw new IOException(tr("谱面指纹无效"));
         ByteArrayOutputStream header=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(header);
-        out.writeInt(MAGIC);out.writeInt(VERSION);out.writeUTF(fingerprint);out.writeUTF(p.settings);out.writeLong(p.salt);
+        out.writeInt(MAGIC);out.writeInt(VERSION);out.writeUTF(fingerprint);out.writeUTF(settings);out.writeLong(p.salt);
         writeGeometry(out,p.profile,p.view,p.bounds);
         for(int metric:new int[]{plan.connectedGroups,plan.connectedNotes,plan.coveredDrags,plan.denseDragSections,plan.denseDragNotes,plan.unavailableNotes})out.writeInt(metric);
         out.writeInt(plan.events.size());

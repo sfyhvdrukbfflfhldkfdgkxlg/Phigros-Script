@@ -31,7 +31,7 @@ public final class PreparedChartStore {
     private static final Object diskLock=new Object();
     private static final Viewport CLOUD_VIEW=new Viewport(0,0,1920,1080);
     private static final TouchBounds CLOUD_BOUNDS=new TouchBounds(0,0,1919,1079);
-    static final String LEGACY_CLOUD_SETTINGS="gesture-noise-v2|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true";
+    static final String PORTABLE_SETTINGS="gesture-clearance-v7|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1";
     private static final ThreadLocal<ImportGeometry> importBatch=new ThreadLocal<>();
     private static final class Geometry {
         final Viewport viewport;final TouchBounds bounds;
@@ -102,7 +102,7 @@ public final class PreparedChartStore {
     // independently of the signed Phigros cloud archives and their device caches.
     private static File playbackFile(Context context,String fingerprint,GestureProfile profile,Geometry geometry,boolean phira)throws IOException{
         String geometryKey=key(profile,geometry.viewport,geometry.bounds);
-        if(phira)geometryKey=digest(("phira-contacts-v10|"+geometryKey).getBytes(StandardCharsets.UTF_8));
+        if(phira)geometryKey=digest(("phira-contacts-v11|"+geometryKey).getBytes(StandardCharsets.UTF_8));
         return file(context,fingerprint+"."+geometryKey+".ptg");
     }
     private static GesturePlan restore(File target,String fingerprint,Chart chart,GestureProfile profile,Viewport view,TouchBounds bounds)throws IOException{

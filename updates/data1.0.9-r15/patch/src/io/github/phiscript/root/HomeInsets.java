@@ -9,12 +9,13 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
-/** Paint behind system bars, but keep controls outside the handle, cutout and keyboard. */
+/** Paint behind system bars in both light and dark modes, keeping controls safely clear of handle, cutout and IME. */
 final class HomeInsets {
     private HomeInsets() {}
 
     static void install(Window window, View root, View controls, Runnable updateScrollPadding) {
         View decor = window.getDecorView();
+        boolean dark = UiDesign.isDark(root.getContext());
         window.setStatusBarColor(Color.TRANSPARENT);
         window.setNavigationBarColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= 29) {
@@ -24,14 +25,21 @@ final class HomeInsets {
         }
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
-            int darkIcons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            int lightIconsMask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             WindowInsetsController controller = window.getInsetsController();
-            if (controller != null) controller.setSystemBarsAppearance(darkIcons, darkIcons);
+            if (controller != null) {
+                controller.setSystemBarsAppearance(dark ? 0 : lightIconsMask, lightIconsMask);
+            }
         } else {
-            decor.setSystemUiVisibility(decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            int flags = decor.getSystemUiVisibility()
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (dark) flags &= ~lightFlags;
+            else flags |= lightFlags;
+            decor.setSystemUiVisibility(flags);
             int softInput = window.getAttributes().softInputMode;
             window.setSoftInputMode((softInput & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
                     | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -83,12 +91,12 @@ final class HomeInsets {
         return window;
     }
 
-    /** ScrollView clips to its full bounds; this padding places the last action above the dock. */
+    /** ScrollView clips to its full bounds; this padding places the last action above the floating dock. */
     static void padPage(View page, View controls, int dockHeight) {
-        int bottom=controls.getPaddingBottom()+dockHeight;
-        if(page.getPaddingLeft()!=controls.getPaddingLeft() || page.getPaddingTop()!=controls.getPaddingTop()
-                || page.getPaddingRight()!=controls.getPaddingRight() || page.getPaddingBottom()!=bottom) {
-            page.setPadding(controls.getPaddingLeft(),controls.getPaddingTop(),controls.getPaddingRight(),bottom);
+        int bottom = controls.getPaddingBottom() + dockHeight;
+        if (page.getPaddingLeft() != controls.getPaddingLeft() || page.getPaddingTop() != controls.getPaddingTop()
+                || page.getPaddingRight() != controls.getPaddingRight() || page.getPaddingBottom() != bottom) {
+            page.setPadding(controls.getPaddingLeft(), controls.getPaddingTop(), controls.getPaddingRight(), bottom);
         }
     }
 }

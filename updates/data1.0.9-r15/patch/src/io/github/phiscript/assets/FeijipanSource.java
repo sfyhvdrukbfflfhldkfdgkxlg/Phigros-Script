@@ -18,14 +18,7 @@ public final class FeijipanSource {
     static final String PLAN_SHARE="tbfjmtpP";
     static final String PLAN_SHARE_URL="https://share.feijipan.com/s/"+PLAN_SHARE;
     private static Map<String,String> planFiles;
-    /** Public file IDs of share tbfjmtpP (shards 000-032). Pinned so a listing outage cannot block per-chart reads; every range is still SHA-256 verified by CloudPlanSource. */
-    private static final long[] PINNED_PLAN_IDS={
-        69446299704L,69446135958L,69446364325L,69446389887L,69446484903L,69446539221L,
-        69446660611L,69446703460L,69446806742L,69446814766L,69446914616L,69447008071L,
-        69447116528L,69447273973L,69447407138L,69447364145L,69447593644L,69447612460L,
-        69447725316L,69447743901L,69447835826L,69447893542L,69447945564L,69447956089L,
-        69447992162L,69448172773L,69448359708L,69448444404L,69449023060L,69448827744L,
-        69449097358L,69449167180L,69449224782L};
+    private static String planCatalogKey;
     private static final String UUID_VALUE=UUID.randomUUID().toString();
     private static final int MAX_FOLDERS=2048,MAX_FILES=10000;
     private static final class Folder {
@@ -91,49 +84,50 @@ public final class FeijipanSource {
         ChartDownload.check(cancel);return resolve(share,files,manifest,manifestFile==null?null:manifestFile.getString("path"));
     }
     /** Cache only public file IDs. The normal file request resolves its download URL afresh. */
-    private static synchronized String planFile(String name,AtomicBoolean cancel)throws Exception{
-        if(planFiles==null){
-            JSONArray files=publicFiles(PLAN_SHARE,cancel);
-            String directory=null;
-            for(int i=0;i<files.length();i++){
-                JSONObject file=files.getJSONObject(i);
-                if(CloudPlanSource.INDEX.equals(file.getString("name"))){
-                    if(directory!=null)throw new IOException("Ambiguous Feijipan touch index");
-                    String path=file.getString("path");
-                    directory=path.substring(0,path.length()-CloudPlanSource.INDEX.length());
-                }
+    private static synchronized Map<String,String> planDirectory(String share,String hash,AtomicBoolean cancel)throws Exception{
+        String key=share+"/"+hash;
+        if(key.equals(planCatalogKey)&&planFiles!=null)return planFiles;
+        JSONArray files=publicFiles(share,cancel);
+        String directory=null,archive=null;
+        for(int i=0;i<files.length();i++){
+            JSONObject file=files.getJSONObject(i);
+            String name=file.getString("name");
+            if(OfflineCloudPlans.NAME.equals(name) && archive==null)archive=file.getString("id");
+            if(!CloudPlanSource.INDEX.equals(name))continue;
+            byte[] candidate=download(share,file.getString("id"),4*1024*1024,cancel,null);
+            if(io.github.phiscript.input.PreparedChartStore.digest(candidate).equals(hash)){
+                String path=file.getString("path");
+                directory=path.substring(0,path.length()-name.length());
+                break;
             }
-            if(directory==null)throw new IOException("Missing Feijipan touch index");
-            Map<String,String> names=new HashMap<>();
-            for(int i=0;i<files.length();i++){
-                JSONObject file=files.getJSONObject(i);String leaf=file.getString("name");
-                if(leaf.matches("phigros-plans-v1-[0-9]{3}\\.bin")&&(directory+leaf).equals(file.getString("path")))
-                    names.put(leaf,file.getString("id"));
-            }
-            ChartDownload.check(cancel);
-            planFiles=names;
         }
-        String id=planFiles.get(name);
-        if(id==null)throw new IOException("Missing Feijipan touch shard: "+name);
-        return id;
+        Map<String,String> names=new HashMap<>();
+        for(int i=0;i<files.length();i++){
+            JSONObject file=files.getJSONObject(i);
+            String name=file.getString("name");
+            if(OfflineCloudPlans.NAME.equals(name)&&(archive==null||file.getString("path").equals(directory+name)))
+                archive=file.getString("id");
+            if(directory!=null&&name.matches("phigros-plans-v1-[0-9]{3}\\.bin")&&(directory+name).equals(file.getString("path")))
+                names.put(name,file.getString("id"));
+        }
+        if(archive!=null)names.put(OfflineCloudPlans.NAME,archive);
+        if(names.isEmpty())throw new IOException("No matching Feijipan touch library");
+        ChartDownload.check(cancel);
+        planFiles=names;
+        planCatalogKey=key;
+        return names;
     }
-    static byte[] planRange(int number,long start,int length,long shardBytes,AtomicBoolean cancel)throws IOException{
-        String name=String.format(Locale.ROOT,"phigros-plans-v1-%03d.bin",number);
-        IOException pinnedFailure=null;
-        String pinned=number>=0&&number<PINNED_PLAN_IDS.length?Long.toString(PINNED_PLAN_IDS[number]):null;
-        if(pinned!=null){
-            for(int attempt=0;attempt<2;attempt++){
-                try{return ChartDownload.exactRange(downloadUrl(PLAN_SHARE,pinned),start,length,shardBytes,cancel);}
-                catch(IOException e){ChartDownload.check(cancel);pinnedFailure=e;}
-                catch(Exception e){pinnedFailure=new IOException("Feijipan public share is unavailable",e);}
-            }
-        }
+    static byte[] planRange(String share,String hash,int number,long offset,int length,long shardBytes,
+                            int indexBytes,JSONArray shards,long packBytes,AtomicBoolean cancel)throws IOException{
         try{
-            String id=planFile(name,cancel);
-            if(id.equals(pinned)&&pinnedFailure!=null)throw pinnedFailure;
-            return ChartDownload.exactRange(downloadUrl(PLAN_SHARE,id),start,length,shardBytes,cancel);
-        }catch(IOException error){if(pinnedFailure!=null&&error!=pinnedFailure)error.addSuppressed(pinnedFailure);throw error;}
-        catch(Exception failure){IOException e=new IOException("Feijipan public share is unavailable",failure);if(pinnedFailure!=null)e.addSuppressed(pinnedFailure);throw e;}
+            Map<String,String> files=planDirectory(share,hash,cancel);
+            String id=files.get(String.format(Locale.ROOT,"phigros-plans-v1-%03d.bin",number));
+            if(id!=null)return ChartDownload.exactRange(downloadUrl(share,id),offset,length,shardBytes,cancel);
+            String archive=files.get(OfflineCloudPlans.NAME);
+            if(archive==null)throw new IOException("Missing current Feijipan touch shard");
+            return OfflineCloudPlans.readSharedRange(downloadUrl(share,archive),packBytes,indexBytes,shards,number,offset,length,cancel);
+        }catch(IOException error){throw error;}
+        catch(Exception error){throw new IOException("Feijipan public share is unavailable",error);}
     }
     /** Join the manifest's relative paths to actual files, never to noise sidecars or basenames. */
     static JSONObject resolve(String share,JSONArray files,JSONObject manifest,String manifestPath)throws Exception{

@@ -23,18 +23,14 @@ public final class CloudProjectionRegression {
     private static GesturePlan map(Chart chart,byte[] tracks,Viewport v,TouchBounds b)throws Exception{
         return PreparedTrajectory.readCloud(chart,PROFILE,REFERENCE,FULL,new ByteArrayInputStream(tracks),tracks.length,KEY,v,b,new AtomicBoolean());
     }
-    private static byte[] legacyFixture(byte[] encoded)throws Exception{
-        DataInputStream input=new DataInputStream(new ByteArrayInputStream(encoded,0,encoded.length-32));
-        ByteArrayOutputStream body=new ByteArrayOutputStream();
-        DataOutputStream out=new DataOutputStream(body);
-        out.writeInt(input.readInt());out.writeInt(input.readInt());out.writeUTF(input.readUTF());
-        input.readUTF();out.writeUTF(PreparedChartStore.LEGACY_CLOUD_SETTINGS);
-        byte[] remaining=new byte[input.available()];input.readFully(remaining);out.write(remaining);
-        byte[] checksum=java.security.MessageDigest.getInstance("SHA-256").digest(body.toByteArray());
-        out.write(checksum);return body.toByteArray();
+    private static byte[] portable(Chart chart)throws Exception{
+        TapMod.begin(chart);
+        GesturePlan routes=ContactPlanner.build(chart,REFERENCE,FULL,PROFILE);
+        PreparedTrajectory tracks=PreparedTrajectory.prepare(chart,routes,PROFILE,REFERENCE,FULL,null);
+        return PreparedTrajectory.encodePortable(tracks.finishGeometry(chart,routes,null),tracks,KEY);
     }
     private static void stricterCloudGuard(byte[] reference,Chart chart,long head)throws Exception{
-        byte[] legacy=legacyFixture(reference);
+
         AppSettings.values.put("tap_random_delay_ms","0");AppSettings.values.put("tap_screen_drift_permille","0");
         double open=(head+19)/1000.,close=(head+20)/1000.;
         JSONObject flash=new JSONObject().put("bottomLeftPercentage",xy(-.1,-.1)).put("topRightPercentage",xy(1.1,1.1))
@@ -43,7 +39,7 @@ public final class CloudProjectionRegression {
         for(String guard:new String[]{"0","16","24"}){
             AppSettings.values.put("tap_noise_clock_guard_ms",guard);TapMod.reload();
             PreparedChartStore.checkCloudGeometry(PROFILE,PHONE,TapMod.preparationSignature());
-            GesturePlan loaded=map(chart,legacy,PHONE,SAFE);TouchEvent first=loaded.events.get(0);
+            GesturePlan loaded=map(chart,reference,PHONE,SAFE);TouchEvent first=loaded.events.get(0);
             boolean present=true;
             try{loaded.preparedPoint(first,head,null,head);}catch(TapMod.NoSafePoint blocked){present=false;}
             ok(present==!guard.equals("24"),"cloud ignored selected guard "+guard);
@@ -51,13 +47,14 @@ public final class CloudProjectionRegression {
         AppSettings.values.put("tap_vertical_permille","20");TapMod.reload();
         rejects(()->PreparedChartStore.checkCloudGeometry(PROFILE,PHONE,TapMod.preparationSignature()));
     }
-    private static void legacyEdgeClearance()throws Exception{
+    private static void projectedEdgeClearance()throws Exception{
         AppSettings.values.put("tap_random_delay_ms","0");
         AppSettings.values.put("tap_screen_drift_permille","0");
         TapMod.reload();
         Chart chart=Chart.Companion.fromNative$app_debug(Arrays.asList(note(1,1,.5,.5,.5)),0.0,
                 (n,t,v)->new Point(v.getWidth()*.5f,v.getHeight()*.5f),(n,t,v)->new Point(0,1));
         GesturePlan original=GesturePlan.prepareForImport(chart,PROFILE,REFERENCE,FULL,null);
+        byte[] encoded=portable(chart);
         TouchEvent event=original.events.get(0);
         long head=event.getStartMs();
         Point authored=original.preparedPoint(event,head,null,head);
@@ -66,7 +63,8 @@ public final class CloudProjectionRegression {
                 .put("enableTime",0).put("disableTime",1);
         BlockAreaSet.capture(new JSONObject().put("blockAreaList",new JSONArray().put(area)));BlockAreaSet.bind(chart);
         ok(TapMod.clearAt(chart,REFERENCE,authored,head/1000.0)&&BlockAreaSet.nearNoise(chart,REFERENCE,authored,head/1000.0),"invalid edge fixture");
-        GesturePlan migrated=map(chart,legacyFixture(original.encodePrepared(KEY)),REFERENCE,FULL);
+        AppSettings.values.put("tap_noise_clock_guard_ms","24");TapMod.reload();
+        GesturePlan migrated=map(chart,encoded,REFERENCE,FULL);
         Point repaired=migrated.preparedPoint(migrated.events.get(0),head,null,head);
         ok(!BlockAreaSet.nearNoise(chart,REFERENCE,repaired,head/1000.0),"cloud tap still grazes the lone edge");
         ok(Math.hypot(repaired.getX()-authored.getX(),repaired.getY()-authored.getY())<=REFERENCE.getHeight()/30,
@@ -80,6 +78,7 @@ public final class CloudProjectionRegression {
     }
     public static void main(String[] args)throws Exception{
         AppSettings.values.clear();
+        AppSettings.values.put("tap_random_delay_ms","0");AppSettings.values.put("tap_screen_drift_permille","0");
         AppSettings.smart=AppSettings.catchDrags=AppSettings.flicks=AppSettings.combos=AppSettings.edges=AppSettings.inward=true;
         TapMod.init(new Context());
         String signature=TapMod.preparationSignature();
@@ -100,7 +99,9 @@ public final class CloudProjectionRegression {
         BlockAreaSet.bind(source);
         ok(BlockAreaSet.count(source)==1,"Test fixture must contain one noise area");
         GesturePlan reference=GesturePlan.prepareForImport(source,PROFILE,REFERENCE,FULL,null);
-        byte[] encoded=reference.encodePrepared(KEY);
+        byte[] encoded=portable(source);
+        rejects(()->map(source,reference.encodePrepared(KEY),REFERENCE,FULL));
+        rejects(()->GesturePlan.decodePrepared(source,PROFILE,REFERENCE,FULL,encoded,KEY));
         PlaybackArchive archive=PlaybackArchive.compile(source,REFERENCE,encoded.length);
         // The standalone chart only knows the timeline, compiled noise and course anchors.
         Chart standalone=archive.chart();
@@ -138,7 +139,7 @@ public final class CloudProjectionRegression {
         ok(blockedSamples>0&&clearSamples>0,"A blocked inset should suppress only unsafe samples");
         byte[] corrupt=encoded.clone();corrupt[corrupt.length-1]^=1;
         rejects(()->map(standalone,corrupt,PHONE,SAFE));
-        legacyEdgeClearance();
+        projectedEdgeClearance();
         stricterCloudGuard(encoded,standalone,reference.events.get(0).getStartMs());
         System.out.println("PASS cloud projection: saved tap/hold/flick/drag samples, accessibility pixels, ultrawide letterbox, noise, settings, corruption and calibration offset");
     }

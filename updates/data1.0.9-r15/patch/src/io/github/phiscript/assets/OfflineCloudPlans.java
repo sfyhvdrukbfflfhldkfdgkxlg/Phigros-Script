@@ -20,13 +20,17 @@ import org.json.JSONObject;
 
 /** One verified local file containing the published shards in the APK index's order. */
 final class OfflineCloudPlans {
-    static final String NAME="Phigros_Touch_Plans_4.1.0_20261122.zip";
+    static final String NAME="Phigros_Touch_Plans_4.1.0.1_v4.zip";
     static final String SHARE_URL="https://share.feijipan.com/s/0hfX6hQd";
-    private static final long ZIP_BYTES=433403067L;
-    private static final String ZIP_SHA="30cb9ec7604e06b42fb35d8f1b5b928046dcd23059dfb82f1420c35a86ada4e8";
-    private static final String INDEX_SHA="a52d03b851c916dc5041a5e4729b7cddc0eead3877aecbb3bec56b71cff9f191";
-
     private OfflineCloudPlans() {}
+
+    static String packShareUrl(Context context){
+        try{
+            String share=CloudPlanSource.receipt(context).optString("feijipanShare",FeijipanSource.PLAN_SHARE);
+            if(share.matches("[A-Za-z0-9]+"))return "https://share.feijipan.com/s/"+share;
+        }catch(Exception ignored){ /* The installed index may still need a new signed release. */ }
+        return FeijipanSource.PLAN_SHARE_URL;
+    }
 
     /** Stable publisher links can be supplied in the existing "Import from a link" field. */
     static boolean isPublicPackUrl(java.net.URI link){
@@ -39,23 +43,24 @@ final class OfflineCloudPlans {
     }
 
     /** The deterministic packer writes STORED entries with 30-byte local headers, ASCII names and no extras. */
-    static byte[] readSharedRange(String url,String indexHash,int indexBytes,JSONArray shards,int number,
+    static byte[] readSharedRange(String url,long packBytes,int indexBytes,JSONArray shards,int number,
                                   long offset,int length,AtomicBoolean cancel)throws Exception {
-        if(!INDEX_SHA.equals(indexHash)||number<0||number>=shards.length()
+        if(packBytes<=0||number<0||number>=shards.length()
                 ||offset<0||length<=0||offset>shards.getJSONObject(number).getLong("bytes")-length)throw invalid();
         long start=30L+CloudPlanSource.INDEX.length()+indexBytes;
         int header=30+"phigros-plans-v1-000.bin".length();
         for(int i=0;i<number;i++)start+=header+shards.getJSONObject(i).getLong("bytes");
-        return ChartDownload.exactRange(url,start+header+offset,length,ZIP_BYTES,cancel);
+        return ChartDownload.exactRange(url,start+header+offset,length,packBytes,cancel);
     }
 
     private static File file(Context ctx,String indexHash){
-        return new File(new File(ctx.getFilesDir(),"phigros-offline-plans-v1"),indexHash+".bin");
+        return new File(new File(ctx.getFilesDir(),"phigros-offline-plans-v4"),indexHash+".bin");
     }
 
     private static final class PackageStream extends DigestInputStream {
-        long bytes, limit=ZIP_BYTES;
-        PackageStream(InputStream in) throws Exception {super(in,MessageDigest.getInstance("SHA-256"));}
+        long bytes;
+        final long limit;
+        PackageStream(InputStream in,long limit) throws Exception {super(in,MessageDigest.getInstance("SHA-256"));this.limit=limit;}
         @Override public int read() throws IOException {
             int value=super.read();if(value>=0)count(1);return value;
         }
@@ -85,16 +90,13 @@ final class OfflineCloudPlans {
     }
 
     static synchronized void install(Context ctx,InputStream input,AtomicBoolean cancel)throws Exception {
-        try(PackageStream raw=new PackageStream(input)){
+        JSONObject receipt=CloudPlanSource.receipt(ctx);
+        long expectedBytes=receipt.getLong("packBytes");
+        String expectedZip=receipt.getString("packSha256");
+        try(PackageStream raw=new PackageStream(input,expectedBytes)){
             ChartDownload.check(cancel);
             String hash=CloudPlanSource.indexHash(ctx);
             JSONArray shards=CloudPlanSource.index(ctx).getJSONArray("shards");
-            JSONObject receipt=null;
-            try(InputStream source=ctx.getAssets().open("phigros-cloud-release-v1.json")){
-                receipt=new JSONObject(new String(ExternalCharts.read(source,65536),java.nio.charset.StandardCharsets.UTF_8));
-            }catch(FileNotFoundException legacy){/* Older signed APK without the 4.1.0.1 receipt. */}
-            long expectedBytes=ZIP_BYTES;
-            String expectedZip=ZIP_SHA;
             File target=file(ctx,hash),dir=target.getParentFile();
             if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException(words("无法创建离线触点目录","Could not create the offline touch directory"));
             File staging=new File(dir,hash+".importing");
@@ -109,8 +111,6 @@ final class OfflineCloudPlans {
                 try(RandomAccessFile out=new RandomAccessFile(staging,"rw");
                     ZipInputStream zip=new ZipInputStream(new BufferedInputStream(raw,65536))){
                     out.setLength(0);
-                    // Both deterministic pack formats put the index first. Pin its exact digest
-                    // before choosing the shard count, byte budget or archive digest.
                     ZipEntry first=zip.getNextEntry();
                     if(first==null||first.isDirectory()||!CloudPlanSource.INDEX.equals(first.getName()))throw invalid();
                     MessageDigest indexDigest=MessageDigest.getInstance("SHA-256");
@@ -120,35 +120,26 @@ final class OfflineCloudPlans {
                         if(totalIndex>4*1024*1024)throw invalid();
                         indexDigest.update(indexBlock,0,nIndex);
                     }
-                    byte[] indexSha=indexDigest.digest();
-                    boolean updated=receipt!=null && sameDigest(indexSha,receipt.getString("indexSha256"));
-                    if(!updated&&!sameDigest(indexSha,hash))throw invalid();
-                    if(updated){
-                        raw.limit=expectedBytes=receipt.getLong("packBytes");
-                        expectedZip=receipt.getString("packSha256");
-                    }
+                    if(totalIndex!=receipt.getInt("indexBytes")||!matches(indexDigest,hash))throw invalid();
                     zip.closeEntry();
                     Set<String> seen=new HashSet<>();byte[] buffer=new byte[65536];ZipEntry entry;
                     while((entry=zip.getNextEntry())!=null){
                         ChartDownload.check(cancel);
                         String name=entry.getName();Integer number=numbers.get(name);
-                        boolean bundled=updated && name.equals(receipt.getString("shardName"));
-                        if(entry.isDirectory()||!seen.add(name)||(number==null&&!bundled))throw invalid();
-                        String expected=bundled?receipt.getString("shardSha256"):hash;
-                        long limit=bundled?receipt.getLong("shardBytes"):0;
-                        if(number!=null){
-                            JSONObject shard=shards.getJSONObject(number);
-                            expected=shard.getString("sha256");limit=shard.getLong("bytes");out.seek(offsets[number]);
-                        }
+                        if(entry.isDirectory()||!seen.add(name)||number==null)throw invalid();
+                        JSONObject shard=shards.getJSONObject(number);
+                        String expected=shard.getString("sha256");
+                        long limit=shard.getLong("bytes");
+                        out.seek(offsets[number]);
                         MessageDigest digest=MessageDigest.getInstance("SHA-256");long size=0;int n;
                         while((n=zip.read(buffer))!=-1){
                             ChartDownload.check(cancel);size+=n;if(size>limit)throw invalid();
-                            digest.update(buffer,0,n);if(number!=null)out.write(buffer,0,n);
+                            digest.update(buffer,0,n);out.write(buffer,0,n);
                         }
                         if(size!=limit||!matches(digest,expected))throw invalid();
                         zip.closeEntry();
                     }
-                    if(seen.size()!=shards.length()+(updated?1:0)||out.length()!=offsets[shards.length()])throw invalid();
+                    if(seen.size()!=shards.length()||out.length()!=offsets[shards.length()])throw invalid();
                     // The ZIP reader can stop at the central directory. Include every remaining byte in the package hash.
                     while(raw.read(buffer)!=-1)ChartDownload.check(cancel);
                     if(raw.bytes!=expectedBytes||!matches(raw.getMessageDigest(),expectedZip))throw invalid();

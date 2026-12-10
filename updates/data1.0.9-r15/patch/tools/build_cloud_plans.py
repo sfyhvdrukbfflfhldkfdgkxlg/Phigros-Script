@@ -1,5 +1,7 @@
 """Compile published Phigros chart JSON into independently range-downloadable touch plans.
 
+To build the library before signing the APK, pass --source-base upload/baseline-r15.apk.
+The work directory records the input APK, source digests and trajectory settings for resume.
 Requires Java and the pinned Android SDK 35, dex2jar, ECJ, Kotlin and JSON jars in
 updates/data1.0.9-r15/tools (the same dependencies used by tests/run_r16.py).
 Example: python patch/tools/build_cloud_plans.py charts.zip --apk signed.apk
@@ -11,6 +13,7 @@ import gzip
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 import struct
 import subprocess
@@ -21,9 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOLS = Path(os.environ.get("PHIGROS_PLAN_TOOLS", ROOT / "tools")).resolve()
 SOURCE = ROOT / "patch/tools/CompileCloudPlans.java"
 TARGET = "io.github.phiscript.input.CompileCloudPlans"
-DEFAULT_BASE = "https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/data1.1.2/"
+DEFAULT_BASE = "https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.4/"
 SHARD_SIZE = 15 * 1024 * 1024
-SETTINGS = b"gesture-noise-v2|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true"
+SETTINGS = b"gesture-clearance-v7|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1"
 
 
 def inspect_member(path):
@@ -43,7 +46,7 @@ def inspect_member(path):
         if len(timeline) != timeline_size or hashlib.sha256(timeline).digest() != header[78:110]:
             raise ValueError(f"Damaged timeline: {path}")
         track = stream.read(track_size)
-        prefix = bytes.fromhex("50544731000000030040") + fingerprint + struct.pack(">H", len(SETTINGS)) + SETTINGS
+        prefix = bytes.fromhex("50544731000000040040") + fingerprint + struct.pack(">H", len(SETTINGS)) + SETTINGS
         if len(track) != track_size or not track.startswith(prefix):
             raise ValueError(f"Incompatible gesture policy or source fingerprint: {path}")
         if hashlib.sha256(memoryview(track)[:-32]).digest() != track[-32:] or stream.read(1):
@@ -51,25 +54,65 @@ def inspect_member(path):
         return fingerprint.decode("ascii"), len(header) + timeline_size + track_size
 
 
-def host_classpath(apk, work):
+def compile_java(files, api, directory):
+    directory.mkdir(exist_ok=True)
+    listing = directory.parent / (directory.name + "-sources.txt")
+    listing.write_text("".join(f'"{p.relative_to(ROOT).as_posix()}"\n' for p in files), encoding="utf-8")
+    subprocess.run(["java", "-jar", str(TOOLS / "ecj.jar"), "-8", "-nowarn", "-encoding", "UTF-8",
+                    "-cp", api, "-d", directory, "@" + str(listing)], cwd=ROOT, check=True)
+
+
+def host_classpath(apk, work, from_source=False):
     sdk = TOOLS / "platform/android-35/android.jar"
     library = work / "final.jar"
     subprocess.run(["java", "-Xmx1400m", "-cp", str(TOOLS / "dex2jar/dex-tools-v2.4/lib/*"),
                     "com.googlecode.dex2jar.tools.Dex2jarCmd", "-f", "-o", library, apk], check=True)
     api = os.pathsep.join(map(str, [library, TOOLS / "kotlin.jar", TOOLS / "json.jar", sdk]))
+    if from_source:
+        production = work / "production"
+        compile_java(sorted((ROOT / "patch/src").rglob("*.java")), api, production)
+        api = os.pathsep.join([str(production), api])
     classes = work / "classes"
-    classes.mkdir(exist_ok=True)
-    src = sorted((ROOT / "patch/tests/mock").rglob("*.java")) + [SOURCE]
-    # Relative paths inside the checkout also work with spaces in the checkout location.
-    sources = work / "host-sources.txt"
-    sources.write_text("".join(f'"{p.relative_to(ROOT).as_posix()}"\n' for p in src), encoding="utf-8")
-    subprocess.run(["java", "-jar", str(TOOLS / "ecj.jar"), "-8", "-nowarn", "-encoding", "UTF-8",
-                    "-cp", api, "-d", classes, "@" + str(sources)], cwd=ROOT, check=True)
+    compile_java(sorted((ROOT / "patch/tests/mock").rglob("*.java")) + [SOURCE], api, classes)
     return os.pathsep.join([str(classes), api])
 
 
+def compiler_identity(apk, from_source):
+    with apk.open("rb") as stream:
+        apk_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if from_source:
+        # Use the exact signed baseline accepted by the Android build.
+        import sys
+        sys.path.insert(0, str(ROOT / "patch"))
+        from build_r16 import BASE_SHA256
+        if apk_digest != BASE_SHA256:
+            raise ValueError("Source compilation requires the verified R15 baseline")
+    source_files = sorted((ROOT / "patch/tests/mock").rglob("*.java")) + [SOURCE]
+    if from_source:
+        source_files += sorted((ROOT / "patch/src").rglob("*.java"))
+    digest = hashlib.sha256()
+    for path in source_files:
+        digest.update(path.relative_to(ROOT).as_posix().encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return {"apk": apk_digest, "sourceBuild": from_source, "sources": digest.hexdigest(),
+            "settings": SETTINGS.decode("ascii")}
+
+
 def compile_members(args, entries):
-    cp = host_classpath(args.apk, args.work)
+    apk = (args.source_base or args.apk).resolve()
+    identity = compiler_identity(apk, bool(args.source_base))
+    record = args.work / "compiler-identity.json"
+    if record.exists():
+        if json.loads(record.read_bytes()) != identity:
+            raise ValueError("Compiler changed. Choose a fresh --work directory for a full rebuild.")
+    elif any((args.work / "members").glob("*.ptg.gz")):
+        raise ValueError("Unversioned compiler output. Choose a fresh --work directory.")
+    else:
+        write_atomic(record, json.dumps(identity, sort_keys=True).encode("ascii"))
+    cp = host_classpath(apk, args.work, bool(args.source_base))
+    if compiler_identity(apk, bool(args.source_base)) != identity:
+        raise ValueError("Compiler inputs changed during compilation. Restart in a fresh --work directory.")
+    (args.work / "classpath.txt").write_text(cp, encoding="utf-8")
     jobs = args.jobs
     indices = sorted(range(len(entries)), key=lambda i: -entries[i]["bytes"])
     seen = set()
@@ -84,8 +127,16 @@ def compile_members(args, entries):
     def run_worker(i):
         lane = args.work / f"lane-{i}.txt"
         lane.write_text("".join(f"{row}\n" for row in lanes[i]), encoding="ascii")
-        subprocess.run(["java", "-Dfile.encoding=UTF-8", "-XX:+UseSerialGC", "-Xmx" + args.heap,
-                        "-cp", cp, TARGET, args.zip, args.work / "members", lane], check=True)
+        command = ["java", "-Dfile.encoding=UTF-8", "-XX:+UseSerialGC", "-Xmx" + args.heap,
+                   "-cp", cp, TARGET, args.zip, args.work / "members", lane]
+        for attempt in range(3):
+            log = args.work / f"lane-{i}-{time.time_ns()}.log"
+            with log.open("wb") as output:
+                result = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT)
+            if result.returncode == 0:
+                return
+            if attempt == 2:
+                raise RuntimeError(f"Lane {i} failed after 3 attempts, see {log}")
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(run_worker, range(jobs)))
@@ -108,7 +159,7 @@ def pack(args, catalog, source):
     out.mkdir(parents=True, exist_ok=True)
     entries, shards = {}, []
     drive_ids = json.loads(args.drive_ids.read_text(encoding="utf-8")) if args.drive_ids else {}
-    manifest = {"version": 1, "chartVersion": catalog["version"], "chartCommit": catalog["chartCommit"],
+    manifest = {"version": 1, "trajectoryVersion": 4, "planner": SETTINGS.decode("ascii").split("|")[0], "chartVersion": catalog["version"], "chartCommit": catalog["chartCommit"],
                 "shards": shards, "entries": entries}
     shard = bytearray()
 
@@ -155,21 +206,48 @@ def pack(args, catalog, source):
     print(f"{len(entries)} plans in {len(shards)} shards, {manifest_path}")
 
 
+def make_release_archive(folder, catalog):
+    # Write the receipt last. A completed receipt identifies one specific ZIP/index pair.
+    from pack_feijipan_plans import INDEX, pack as pack_zip
+    index_path = folder / INDEX
+    index_bytes = index_path.read_bytes()
+    index = json.loads(index_bytes)
+    if index["chartCommit"] != catalog["chartCommit"] or len(index["entries"]) != len({e["sha1"] for e in catalog["entries"]}):
+        raise ValueError("Incomplete cloud index")
+    version = index["chartVersion"]
+    if not version or any(c not in "0123456789." for c in version):
+        raise ValueError("Invalid chart version for archive name")
+    archive = folder / f"Phigros_Touch_Plans_{version}_v{index['trajectoryVersion']}.zip"
+    pack_zip(folder, archive)
+    with archive.open("rb") as stream:
+        archive_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    receipt = {k: index[k] for k in ("chartVersion", "chartCommit", "trajectoryVersion", "planner")}
+    receipt.update(indexBytes=len(index_bytes), indexSha256=hashlib.sha256(index_bytes).hexdigest(),
+                   packName=archive.name, packBytes=archive.stat().st_size, packSha256=archive_digest)
+    write_atomic(folder / "phigros-cloud-release-v1.json",
+                 (json.dumps(receipt, separators=(",", ":")) + "\n").encode("ascii"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("zip", type=Path)
-    parser.add_argument("--apk", type=Path, help="signed APK whose production planner and codecs to use")
+    compiler = parser.add_mutually_exclusive_group()
+    compiler.add_argument("--apk", type=Path, help="signed APK containing the updated planner")
+    compiler.add_argument("--source-base", type=Path, help="compile the planner from source against the signed R15 baseline")
     parser.add_argument("--work", type=Path, required=True, help="persistent directory for verified members")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--heap", default="650m", help="Java heap size for each compiler process")
     parser.add_argument("--github-base", default=DEFAULT_BASE)
     parser.add_argument("--drive-ids", type=Path, help="JSON object mapping published shard names to Drive file IDs")
+    parser.add_argument("--archive", action="store_true", help="also create the complete offline ZIP and signed-build receipt")
     parser.add_argument("--pack-only", action="store_true")
     parser.add_argument("--partial", action="store_true", help="emit only completed shards while a compile is still running")
     args = parser.parse_args()
-    if not 1 <= args.jobs <= 32 or (not args.pack_only and not args.apk):
-        parser.error("supply --apk or --pack-only and choose 1–32 jobs")
+    if args.partial and args.archive:
+        parser.error("--archive requires a complete library")
+    if not 1 <= args.jobs <= 32 or (not args.pack_only and not (args.apk or args.source_base)):
+        parser.error("supply --apk, --source-base or --pack-only and choose 1–32 jobs")
     args.zip, args.work, args.out = (p.resolve() for p in (args.zip, args.work, args.out))
     args.work.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(args.zip) as archive:
@@ -178,6 +256,9 @@ def main():
         compile_members(args, catalog["entries"])
     with zipfile.ZipFile(args.zip) as source:
         pack(args, catalog, source)
+        if args.archive:
+            write_atomic(args.out / "phigros-swordalt-catalog-v1.json", source.read("swordalt-catalog.json"))
+            make_release_archive(args.out, catalog)
 
 
 if __name__ == "__main__":
