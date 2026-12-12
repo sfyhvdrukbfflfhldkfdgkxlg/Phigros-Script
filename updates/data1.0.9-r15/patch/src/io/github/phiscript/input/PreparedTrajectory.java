@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Dense, physical-pixel trajectories. Invalid samples and unsafe connections
  * are explicit; lookup never evaluates a chart or searches a noise region. */
 public final class PreparedTrajectory {
-    public static final int VERSION=4,STEP_MS=4,MAX_SAMPLES=2500000,MAX_BYTES=40*1024*1024;
+    public static final String POLICY="gesture-clearance-v8";
+    public static final int VERSION=5,STEP_MS=4,MAX_SAMPLES=2500000,MAX_BYTES=40*1024*1024;
     static final int MAGIC=0x50544731;
     final IdentityHashMap<TouchEvent,Track> tracks=new IdentityHashMap<>();
     final String settings;final long salt;final Viewport view;final TouchBounds bounds;
@@ -259,8 +260,7 @@ public final class PreparedTrajectory {
             }
         }
         if(TapMod.avoids(chart))addHoldHandoffs(chart,events,cancel);
-        int[] metrics={raw.connectedGroups,raw.connectedNotes,raw.coveredDrags,raw.denseDragSections,raw.denseDragNotes,raw.unavailableNotes};
-        return GesturePlan.fromPrepared(events,metrics,this);
+        return GesturePlan.fromPrepared(events,raw.metrics(),this);
     }
 
     /** Commit device-specific timing and vertical translation once, after routing. */
@@ -540,11 +540,12 @@ public final class PreparedTrajectory {
         byte[] actual=new byte[geometry.size()];
         in.readFully(actual);
         if(!Arrays.equals(geometry.toByteArray(),actual))throw new IOException(tr("预计算屏幕设置不匹配"));
-        int[] metrics=new int[6];
+        int[] metrics=new int[GesturePlan.METRIC_COUNT];
         for(int i=0;i<metrics.length;i++){
             metrics[i]=in.readInt();
             if(metrics[i]<0||metrics[i]>10000000)throw new IOException(tr("预计算统计损坏"));
         }
+        if(portable && metrics[3]!=0)throw new IOException(tr("预计算统计损坏"));
         int count=in.readInt();
         if(count<0||count>100000||26L*count>body.remaining)throw new IOException(tr("预计算触点数量无效"));
         Map<Integer,Note> notes=new HashMap<>();
@@ -687,7 +688,7 @@ public final class PreparedTrajectory {
         ByteArrayOutputStream header=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(header);
         out.writeInt(MAGIC);out.writeInt(VERSION);out.writeUTF(fingerprint);out.writeUTF(settings);out.writeLong(p.salt);
         writeGeometry(out,p.profile,p.view,p.bounds);
-        for(int metric:new int[]{plan.connectedGroups,plan.connectedNotes,plan.coveredDrags,plan.denseDragSections,plan.denseDragNotes,plan.unavailableNotes})out.writeInt(metric);
+        for(int metric:plan.metrics())out.writeInt(metric);
         out.writeInt(plan.events.size());
         long length=header.size()+32L;
         for(Track track:p.tracks.values()){

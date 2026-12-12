@@ -1,5 +1,9 @@
 # Phigros Script APK patch · data1.1.3
 
+当前稳定版使用 [1.0.5 的构建与验证流程](../../1.0.5/README.md)。最新版入口为 `build_release.py` 和 `tests/run_release.py`。云端谱库编译器在 `tools/build_cloud_plans.py`。下方的早期构建和界面说明保留供旧版本参考。
+
+See the [1.0.5 build and verification instructions](../../1.0.5/README.md) for the current release. Use `build_release.py` and `tests/run_release.py` with the v5 library. Historical notes below apply to earlier releases.
+
 在 `updates/data1.0.9-r15` 目录运行 `patch/build_113.py` 构建 Android 版本 11005，运行 `patch/tests/run_113.py` 验证签名 APK。重建已发布的 data1.1.2（11003）时，请检出该发行版对应的源码。[data1.1.3 构建说明](../../data1.1.3/README.md) · [data1.1.2（11003）源码](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/tree/c3fb03582885ad38e31818af6c981479528dd025)
 
 Run `patch/build_113.py` and `patch/tests/run_113.py` from `updates/data1.0.9-r15` to build and verify data1.1.3. To reproduce the published data1.1.2 build (11003), use the source revision linked above. [Build instructions](../../data1.1.3/README.md)

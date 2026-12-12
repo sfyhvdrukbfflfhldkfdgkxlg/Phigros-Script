@@ -1,0 +1,35 @@
+name: Publish Phigros Script 1.0.5
+on:
+  push:
+    branches: [main]
+    paths:
+      - updates/1.0.5/release-data/manifest.json
+  workflow_dispatch:
+    inputs:
+      offline_pack_drive_id:
+        description: Public Google Drive file ID of the signed full ZIP (optional)
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: publish-1-0-5
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      PHIGROS_OFFLINE_PACK_DRIVE_ID: ${{ inputs.offline_pack_drive_id || vars.PHIGROS_105_OFFLINE_PACK_DRIVE_ID }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Publish the signed APK, source archive, chart library and checksums
+        run: |
+          gh release download data1.0.9-r15 --repo "$GITHUB_REPOSITORY" --pattern PhigrosScript_data1.0.9-r15.apk --dir "$RUNNER_TEMP/base"
+          python3 .github/scripts/publish_data113.py "$RUNNER_TEMP/dist" "$RUNNER_TEMP/base/PhigrosScript_data1.0.9-r15.apk" 1.0.5

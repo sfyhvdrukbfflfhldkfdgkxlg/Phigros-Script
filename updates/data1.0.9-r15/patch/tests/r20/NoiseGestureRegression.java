@@ -145,8 +145,18 @@ public final class NoiseGestureRegression {
                 BlockAreaSet.capture(new JSONObject().put("blockAreaList",new JSONArray().put(area)));BlockAreaSet.bind(chart);
                 GesturePlan plan=ContactPlanner.build(chart,V,B,new GestureProfile(true,70,.12f,true,true,true));
                 ok(plan.unavailableNotes==0,"missed eligible note");
-                ok(plan.events.size()==(crossed?2:1),"unexpected gesture continuity for type "+type+" barrier="+crossed+" count="+plan.events.size());
+                // A 180 ms yellow gap always needs a new contact, even without a barrier.
+                ok(plan.events.size()==(type==2||crossed?2:1),"unexpected gesture continuity for type "+type+" barrier="+crossed+" count="+plan.events.size());
                 if(type==4)ok(plan.hasFlickPath(plan.events.get(plan.events.size()-1)),"red movement was lost");
+                if(type==2){
+                    // This bridge fits the default 70 ms, speed and distance limits.
+                    List<Note> close=Arrays.asList(new Note(0,2,.5,.5,470,1,0,true,0),new Note(1,2,.57,.57,530,1,0,true,0));
+                    Chart near=Chart.Companion.fromNative$app_debug(close,0,(n,t,v)->new Point((float)n.getPositionX(),300),(n,t,v)->new Point(0,1));
+                    JSONObject wall=crossed?rect(490,-100,510,700,false):rect(10,10,20,20,false);
+                    BlockAreaSet.capture(new JSONObject().put("blockAreaList",new JSONArray().put(wall)));BlockAreaSet.bind(near);
+                    GesturePlan shortRun=ContactPlanner.build(near,V,B,GestureProfile.read(null));
+                    ok(shortRun.unavailableNotes==0 && shortRun.events.size()==(crossed?2:1),"unsafe or missing short yellow bridge");
+                }
             }
         }
     }

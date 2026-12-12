@@ -60,7 +60,7 @@ public final class PreparedTrajectoryRegression {
     }
     static void primitiveMergeAndInactiveSpan()throws Exception{
         settings();forbid=false;BlockAreaSet.clear();Note note=n(1,3,.01,.019,.5);Chart c=chart(Collections.singletonList(note));ContactPlanner.Route route=new ContactPlanner.Route(note,new ContactPlanner.Anchor(note),10,19);route.keys.put(11L,new ContactPlanner.Anchor(note));route.keys.put(13L,new ContactPlanner.Anchor(note));
-        GesturePlan plan=GesturePlan.routed(Collections.singletonList(route),0,0,0,0);PreparedTrajectory prepared=PreparedTrajectory.prepare(c,plan,profile(),V,B,null);
+        GesturePlan plan=GesturePlan.routed(Collections.singletonList(route),0,0);PreparedTrajectory prepared=PreparedTrajectory.prepare(c,plan,profile(),V,B,null);
         TouchEvent routeEvent=plan.events.get(0);
         ok(prepared.sampleCount()==10,"dense touch samples must cover every millisecond");
         ok(prepared.boundary(routeEvent,10,20)==11&&prepared.boundary(routeEvent,11,20)==13&&prepared.boundary(routeEvent,13,20)==19,

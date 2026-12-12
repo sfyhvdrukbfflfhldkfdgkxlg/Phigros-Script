@@ -30,8 +30,12 @@ ECJ = ROOT / "tools/ecj.jar"
 # New section-2 planner regressions, then retained r20/r14 planner checks that
 # run purely on synthetic or bundled inputs.
 PLANNER_TESTS = [
+    ("patch/tests/planner/YellowGapRegression.java", "io.github.phiscript.input.YellowGapRegression"),
     ("patch/tests/planner/GesturePlannerV2Regression.java", "io.github.phiscript.input.GesturePlannerV2Regression"),
     ("patch/tests/planner/PlannerVersionRegression.java", "io.github.phiscript.input.PlannerVersionRegression"),
+]
+REPLAY_TESTS = [
+    ("patch/tests/planner/PortableHandoffRegression.java", "io.github.phiscript.input.PortableHandoffRegression"),
 ]
 RETAINED_TESTS = [
     ("patch/tests/r20/PhiraContactRegression.java", "io.github.phiscript.input.PhiraContactRegression"),
@@ -39,6 +43,12 @@ RETAINED_TESTS = [
     ("patch/tests/r20/PhiraFlickRearmRegression.java", "io.github.phiscript.input.PhiraFlickRearmRegression"),
     ("patch/tests/r20/HoldOscillationRegression.java", "io.github.phiscript.input.HoldOscillationRegression"),
     ("patch/tests/r20/ContinuationWindowRegression.java", "io.github.phiscript.input.ContinuationWindowRegression"),
+    ("patch/tests/r20/PreparedTrajectoryRegression.java", "io.github.phiscript.input.PreparedTrajectoryRegression"),
+    ("patch/tests/r20/CloudProjectionRegression.java", "io.github.phiscript.input.CloudProjectionRegression"),
+    ("patch/tests/r20/NoiseGestureRegression.java", "io.github.phiscript.input.NoiseGestureRegression"),
+    ("patch/tests/r20/ContactVariationRegression.java", "io.github.phiscript.input.ContactVariationRegression"),
+    ("patch/tests/r20/ImportOnlyPlaybackRegression.java", "io.github.phiscript.input.ImportOnlyPlaybackRegression"),
+    ("patch/tests/r20/PlanningCancellationRegression.java", "io.github.phiscript.input.PlanningCancellationRegression"),
     ("patch/tests/r20/PlannerEquivalenceRegression.java", "io.github.phiscript.input.PlannerEquivalenceRegression"),
 ]
 
@@ -90,9 +100,13 @@ def main():
     compile_to(classes, cp(base, SDK, KOTLIN), sorted((PATCH / "src").rglob("*.java")))
     api = cp(classes, base, KOTLIN, JSON, SDK)
     compile_to(models, api, sorted((PATCH / "tests/mock").rglob("*.java")))
-    selected = PLANNER_TESTS + ([] if a.no_retained else RETAINED_TESTS)
+    selected = PLANNER_TESTS + ([] if a.no_retained else RETAINED_TESTS) + (REPLAY_TESTS if a.replay else [])
     if a.only:
-        selected = [t for t in PLANNER_TESTS + RETAINED_TESTS if t[1].rsplit(".", 1)[1] in a.only]
+        available = PLANNER_TESTS + RETAINED_TESTS + (REPLAY_TESTS if a.replay else [])
+        selected = [t for t in available if t[1].rsplit(".", 1)[1] in a.only]
+        unknown = set(a.only) - {t[1].rsplit(".", 1)[1] for t in selected}
+        if unknown:
+            p.error(f"Unavailable tests: {sorted(unknown)}. PortableHandoffRegression needs --replay.")
     if not selected:
         p.error("No test matched --only")
     for source, _ in selected:
@@ -102,7 +116,7 @@ def main():
     compile_to(tests, host, [ROOT / t[0] for t in selected])
     failures = []
     for _, cls in selected:
-        replay = [a.replay.resolve()] if a.replay and cls.endswith(".PhiraContactRegression") else []
+        replay = [a.replay.resolve()] if a.replay and cls.endswith((".PhiraContactRegression", ".PortableHandoffRegression")) else []
         if run("java", "-Dfile.encoding=UTF-8", "-Xmx1200m", "-cp", host, cls, *replay):
             failures.append(cls)
     print()

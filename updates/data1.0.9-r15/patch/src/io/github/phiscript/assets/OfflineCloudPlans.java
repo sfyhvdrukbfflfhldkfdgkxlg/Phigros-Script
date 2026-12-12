@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 /** One verified local file containing the published shards in the APK index's order. */
 final class OfflineCloudPlans {
-    static final String NAME="Phigros_Touch_Plans_4.1.0.1_v4.zip";
+    static final String NAME="Phigros_Touch_Plans_4.1.0.1_v"+io.github.phiscript.input.PreparedTrajectory.VERSION+".zip";
     static final String SHARE_URL="https://share.feijipan.com/s/0hfX6hQd";
     private OfflineCloudPlans() {}
 
@@ -54,7 +54,7 @@ final class OfflineCloudPlans {
     }
 
     private static File file(Context ctx,String indexHash){
-        return new File(new File(ctx.getFilesDir(),"phigros-offline-plans-v4"),indexHash+".bin");
+        return new File(new File(ctx.getFilesDir(),"phigros-offline-plans-v"+io.github.phiscript.input.PreparedTrajectory.VERSION),indexHash+".bin");
     }
 
     private static final class PackageStream extends DigestInputStream {

@@ -1,4 +1,4 @@
-"""Build 1.0.4 from the R15 baseline, pinning the complete v4 touch library."""
+"""Build the current release from R15 and verify every portable chart before signing."""
 import argparse
 import hashlib
 import io
@@ -6,12 +6,13 @@ import json
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile
 
-from tools.build_cloud_plans import inspect_member
+from tools.build_cloud_plans import DEFAULT_BASE, POLICY, TRAJECTORY_VERSION, inspect_member
 
 INDEX = "phigros-cloud-plans-v1.json"
 RECEIPT = "phigros-cloud-release-v1.json"
-POLICY = "gesture-clearance-v7"
-PACK = "Phigros_Touch_Plans_4.1.0.1_v4.zip"
+RELEASE = "1.0.5"
+VERSION_CODE = 11013
+PACK = f"Phigros_Touch_Plans_4.1.0.1_v{TRAJECTORY_VERSION}.zip"
 
 
 def library_assets(folder, catalog_path):
@@ -24,7 +25,7 @@ def library_assets(folder, catalog_path):
     index = json.loads(index_data)
     receipt = json.loads(receipt_data)
     for meta in (index, receipt):
-        if (meta.get("trajectoryVersion") != 4 or meta.get("planner") != POLICY
+        if (meta.get("trajectoryVersion") != TRAJECTORY_VERSION or meta.get("planner") != POLICY
                 or meta.get("chartCommit") != catalog["chartCommit"]
                 or meta.get("chartVersion") != catalog["version"]):
             raise ValueError("Incompatible catalog or trajectory revision")
@@ -61,6 +62,9 @@ def library_assets(folder, catalog_path):
                 raise ValueError("ZIP does not support deterministic public ranges")
             position += 30 + len(info.filename.encode("ascii")) + info.file_size
         for name, shard, members in zip(names, index["shards"], by_shard):
+            if (shard["github"] != DEFAULT_BASE + name or not shard.get("drive")
+                    or not DEFAULT_BASE.endswith(f"/{RELEASE}/")):
+                raise ValueError(f"Missing or mismatched mirror for {name}")
             data = package.read(name)
             if len(data) != shard["bytes"] or hashlib.sha256(data).hexdigest() != shard["sha256"]:
                 raise ValueError(f"Damaged shard {name}")
@@ -87,8 +91,8 @@ if __name__ == "__main__":
     parser.add_argument("base", type=Path)
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--cert", type=Path, required=True)
-    parser.add_argument("--cloud-dir", type=Path, default=ROOT / "patch/assets/v4")
-    parser.add_argument("--output", type=Path, default=ROOT / "deliverables/PhigrosScript_1.0.4.apk")
+    parser.add_argument("--cloud-dir", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=ROOT / f"deliverables/PhigrosScript_{RELEASE}.apk")
     args = parser.parse_args()
     build(args.base.resolve(), args.key.resolve(), args.cert.resolve(), args.output.resolve(),
-          release="1.0.4", code=11012, cloud_dir=args.cloud_dir.resolve())
+          release=RELEASE, code=VERSION_CODE, cloud_dir=args.cloud_dir.resolve())

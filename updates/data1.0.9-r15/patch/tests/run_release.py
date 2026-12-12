@@ -1,4 +1,4 @@
-"""Verify 1.0.4 identity and download contracts using the real signed APK."""
+"""Verify 1.0.5 identity and download contracts using the real signed APK."""
 import argparse
 import hashlib
 import json
@@ -18,18 +18,19 @@ def main():
     parser.add_argument("--old-pack", type=Path)
     args = parser.parse_args()
     apk, pack = args.apk.resolve(), args.pack.resolve()
-    check_identity(apk, "1.0.4", 11012, {})
+    check_identity(apk, "1.0.5", 11013, {})
     if args.previous:
-        check_identity(args.previous.resolve(), "1.0.3", 11011, {})
+        check_identity(args.previous.resolve(), "1.0.4", 11012, {})
     with ZipFile(apk) as app, ZipFile(pack) as archive:
         idx = "phigros-cloud-plans-v1.json"
         index = archive.read(idx)
         assert app.read("assets/" + idx) == index
         receipt = json.loads(app.read("assets/phigros-cloud-release-v1.json"))
         assert receipt["indexSha256"] == hashlib.sha256(index).hexdigest()
-        assert json.loads(index)["trajectoryVersion"] == receipt["trajectoryVersion"] == 4
+        assert json.loads(index)["trajectoryVersion"] == receipt["trajectoryVersion"] == 5
+        assert json.loads(index)["planner"] == receipt["planner"] == "gesture-clearance-v8"
         assert "assets/phigros-cloud-delta-v1.json" not in app.namelist()
-    with TemporaryDirectory(prefix="v4-check-",dir=ROOT) as tmp:
+    with TemporaryDirectory(prefix="v5-check-",dir=ROOT) as tmp:
         work = Path(tmp)
         previous = os.environ.get("JAVA_TOOL_OPTIONS", "")
         os.environ["JAVA_TOOL_OPTIONS"] = previous + f' "-Djava.io.tmpdir={tmp}"'
@@ -43,11 +44,11 @@ def main():
         host = cp(tests,models,api)
         compile_to(tests,host,"patch/tests/cloud/OfflineCloudPackRegression.java","patch/tests/cloud/FeijipanRangeRegression.java")
         run("java","-Dfile.encoding=UTF-8","-Xmx750m","-cp",host,
-            "io.github.phiscript.assets.OfflineCloudPackRegression",apk,pack,"--v4",
+            "io.github.phiscript.assets.OfflineCloudPackRegression",apk,pack,"--v5",
             *([args.old_pack.resolve()] if args.old_pack else []),timeout=1200)
         run("java","-Dfile.encoding=UTF-8","-Xmx650m","-cp",host,
             "io.github.phiscript.assets.FeijipanRangeRegression",pack,timeout=900)
-    print("PASS signed 1.0.4 APK cloud/offline integration")
+    print("PASS signed 1.0.5 APK cloud/offline integration")
 
 
 if __name__ == "__main__":

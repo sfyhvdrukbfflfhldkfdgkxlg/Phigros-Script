@@ -511,19 +511,12 @@ public final class HomeScreen {
 
         LinearLayout controls = card(systemTools);
         label(controls, w("权限与快捷入口", "Access & shortcuts"));
-        permission = UiDesign.text(activity, "", 12, palette.inkSecondary, false);
-        permission.setBackground(UiDesign.outlinedShape(activity, palette.surfaceSubtle, palette.border, UiDesign.RADIUS_ROW));
-        permission.setPadding(dp(12), dp(9), dp(12), dp(9));
-        controls.addView(permission, params(-1, -2, 10));
+        permission = permissionStatus(controls);
         controls.addView(UiDesign.row(activity, UiDesign.SHIELD, w("权限与触控", "Permissions & input"),
                 w("无障碍、悬浮窗与 Root", "Accessibility, overlay and Root"), this::permissions), params(-1, -2, 6));
         controls.addView(UiDesign.row(activity, UiDesign.PLAY, w("启动 Phira Pro", "Open Phira Pro"),
                 w("切换并打开 Phira Pro", "Switch to and launch Phira Pro"),
                 () -> GameLaunch.phira(activity, true, true)), new LinearLayout.LayoutParams(-1, -2));
-        controls.addView(UiDesign.row(activity, UiDesign.SETTINGS, w("设置与工具", "Settings & tools"),
-                w("校准、识别、手势、主题与语言", "Calibration, recognition, gestures, theme & language"),
-                () -> selectPage(SETTINGS)), new LinearLayout.LayoutParams(-1, -2));
-
         // Collapsible Solid Diagnostics / Activity Log Card
         LinearLayout diagnostics = card(systemTools);
         LinearLayout details = new LinearLayout(activity);
@@ -719,10 +712,7 @@ public final class HomeScreen {
         // Card B: Access & Touch Backend
         LinearLayout accessCard = card(topPair);
         label(accessCard, w("权限与触控后端", "Permissions & input backend"));
-        settingsPermission = UiDesign.text(activity, "", 12, palette.inkSecondary, false);
-        settingsPermission.setBackground(UiDesign.outlinedShape(activity, palette.surfaceSubtle, palette.border, UiDesign.RADIUS_ROW));
-        settingsPermission.setPadding(dp(12), dp(9), dp(12), dp(9));
-        accessCard.addView(settingsPermission, params(-1, -2, 10));
+        settingsPermission = permissionStatus(accessCard);
         accessCard.addView(UiDesign.row(activity, UiDesign.SHIELD, w("权限与触控", "Permissions & input"),
                 w("切换 Root / 无障碍、悬浮窗授权", "Switch Root / Accessibility and overlay permission"),
                 this::permissions), params(-1, -2, 6));
@@ -1273,13 +1263,20 @@ public final class HomeScreen {
         else invoke(activity, "scan", new Class<?>[]{kotlin.jvm.functions.Function0.class}, new Object[]{null});
     }
 
+    private TextView permissionStatus(LinearLayout parent) {
+        TextView status = UiDesign.text(activity, "", 12, palette.inkSecondary, false);
+        status.setBackground(UiDesign.outlinedShape(activity, palette.surfaceSubtle, palette.border, UiDesign.RADIUS_ROW));
+        status.setPadding(dp(12), dp(9), dp(12), dp(9));
+        parent.addView(status, params(-1, -2, 10));
+        return status;
+    }
+
     private void permissions() {
         UiDesign.show(UiDesign.dialog(activity, io.github.phiscript.i18n.UiText.text("权限与触控")).setItems(
                 io.github.phiscript.i18n.UiText.text(new String[]{
                         tr("选择触控方式：Root / 无障碍"),
                         tr("启用无障碍服务"),
-                        tr("允许悬浮窗"),
-                        tr("Shizuku 辅助与诊断")
+                        tr("允许悬浮窗")
                 }), (d, i) -> {
                     if (i == 0) {
                         if (RootPanel.blocked(activity)) return;
@@ -1302,42 +1299,6 @@ public final class HomeScreen {
                     } else if (i == 2) {
                         activity.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                 android.net.Uri.parse("package:" + activity.getPackageName())));
-                    } else {
-                        shizuku();
-                    }
-                }).setNegativeButton(io.github.phiscript.i18n.UiText.text("关闭"), null).create());
-    }
-
-    private void settings() {
-        UiDesign.show(UiDesign.dialog(activity, io.github.phiscript.i18n.UiText.text("设置与工具")).setItems(
-                io.github.phiscript.i18n.UiText.text(new String[]{
-                        tr("Phigros / Phira · 重试校准"),
-                        tr("识别区域与设备设置"),
-                        tr("修正曲名识别"),
-                        tr("Phira · 自动识别 / 选择谱面"),
-                        tr("只识别预览"),
-                        tr("RPE 兼容说明"),
-                        tr("连键手势与边缘避让"),
-                        tr("语言 / Language"),
-                        tr("检查更新"),
-                        tr("噪域与随机点击")
-                }), (d, i) -> {
-                    switch (i) {
-                        case 0: AutoEntry.settings(activity); break;
-                        case 1: RecognitionSettings.open(activity); break;
-                        case 2: invoke(activity, "editAlias"); break;
-                        case 3:
-                            if (!RootPanel.blocked(activity)) {
-                                ModeRouting.select(new AppSettings(activity), 1);
-                                invoke(activity, "choosePhiraChart");
-                            }
-                            break;
-                        case 4: PlayEntry.start(activity, true); break;
-                        case 5: showRpeCompatibility(); break;
-                        case 6: GestureSettings.open(activity); break;
-                        case 7: io.github.phiscript.i18n.LanguageSettings.open(activity); break;
-                        case 8: io.github.phiscript.update.UpdateChecker.check(activity); break;
-                        case 9: TapSettings.open(activity); break;
                     }
                 }).setNegativeButton(io.github.phiscript.i18n.UiText.text("关闭"), null).create());
     }

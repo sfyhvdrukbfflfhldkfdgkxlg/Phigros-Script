@@ -81,7 +81,7 @@ public final class TapMod {
     /** Exact preparation inputs; changing the safe-gap algorithm invalidates old paths. */
     static ContactVariation contactVariation(){return variation;}
     static String baseSignature(){
-        return "gesture-clearance-v7|"+enabled+"|"+noiseAvoid+"|"+Float.toHexString(enabled?vertical:0)
+        return PreparedTrajectory.POLICY+"|"+enabled+"|"+noiseAvoid+"|"+Float.toHexString(enabled?vertical:0)
                 +"|"+Float.toHexString(enabled?jitter:0)+"|"+Float.toHexString(noiseAvoid?escape:0)
                 +"|"+(noiseAvoid?guard.backMs:0)+"|"+(noiseAvoid?guard.aheadMs:0)
                 +"|"+preparationEdgeGuard()+"|"+preparationInwardFlick();

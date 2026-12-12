@@ -26,13 +26,13 @@ public final class PlannerVersionRegression {
         byte[] a=GesturePlan.prepareForImport(chart(),PROFILE,VIEW,BOUNDS,null).encodePrepared(ID);
         byte[] b=GesturePlan.prepareForImport(chart(),PROFILE,VIEW,BOUNDS,null).encodePrepared(ID);
         if(!Arrays.equals(a,b))throw new AssertionError("non-deterministic trajectory");
-        if(ByteBuffer.wrap(a).getInt(4)!=4)throw new AssertionError("cache version");
+        if(ByteBuffer.wrap(a).getInt(4)!=5)throw new AssertionError("cache version");
         GesturePlan.decodePrepared(chart(),PROFILE,VIEW,BOUNDS,a,ID);
-        ByteBuffer.wrap(a).putInt(4,3);
+        ByteBuffer.wrap(a).putInt(4,4);
         try{
             GesturePlan.decodePrepared(chart(),PROFILE,VIEW,BOUNDS,a,ID);
-            throw new AssertionError("v3 accepted");
+            throw new AssertionError("v4 accepted");
         }catch(IOException expected){ }
-        System.out.println("PASS deterministic v4 round trip and v3 rejection");
+        System.out.println("PASS deterministic v5 round trip and v4 rejection");
     }
 }

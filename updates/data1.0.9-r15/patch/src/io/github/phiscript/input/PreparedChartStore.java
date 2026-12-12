@@ -31,7 +31,7 @@ public final class PreparedChartStore {
     private static final Object diskLock=new Object();
     private static final Viewport CLOUD_VIEW=new Viewport(0,0,1920,1080);
     private static final TouchBounds CLOUD_BOUNDS=new TouchBounds(0,0,1919,1079);
-    static final String PORTABLE_SETTINGS="gesture-clearance-v7|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1";
+    static final String PORTABLE_SETTINGS=PreparedTrajectory.POLICY+"|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1";
     private static final ThreadLocal<ImportGeometry> importBatch=new ThreadLocal<>();
     private static final class Geometry {
         final Viewport viewport;final TouchBounds bounds;

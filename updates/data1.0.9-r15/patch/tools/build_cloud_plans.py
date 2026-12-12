@@ -24,9 +24,11 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOLS = Path(os.environ.get("PHIGROS_PLAN_TOOLS", ROOT / "tools")).resolve()
 SOURCE = ROOT / "patch/tools/CompileCloudPlans.java"
 TARGET = "io.github.phiscript.input.CompileCloudPlans"
-DEFAULT_BASE = "https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.4/"
+DEFAULT_BASE = "https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.5/"
 SHARD_SIZE = 15 * 1024 * 1024
-SETTINGS = b"gesture-clearance-v7|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1"
+TRAJECTORY_VERSION = 5
+POLICY = "gesture-clearance-v8"
+SETTINGS = POLICY.encode("ascii") + b"|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1"
 
 
 def inspect_member(path):
@@ -46,9 +48,13 @@ def inspect_member(path):
         if len(timeline) != timeline_size or hashlib.sha256(timeline).digest() != header[78:110]:
             raise ValueError(f"Damaged timeline: {path}")
         track = stream.read(track_size)
-        prefix = bytes.fromhex("50544731000000040040") + fingerprint + struct.pack(">H", len(SETTINGS)) + SETTINGS
+        prefix = struct.pack(">4sIH", b"PTG1", TRAJECTORY_VERSION, len(fingerprint)) + fingerprint + struct.pack(">H", len(SETTINGS)) + SETTINGS
         if len(track) != track_size or not track.startswith(prefix):
             raise ValueError(f"Incompatible gesture policy or source fingerprint: {path}")
+        # Salt, profile, viewport and bounds precede the four v5 routing metrics.
+        metrics = len(prefix) + 8 + 12 + 32
+        if len(track) < metrics + 20 + 32 or struct.unpack_from(">I", track, metrics + 12)[0]:
+            raise ValueError(f"Incomplete touch plan: {path}")
         if hashlib.sha256(memoryview(track)[:-32]).digest() != track[-32:] or stream.read(1):
             raise ValueError(f"Damaged playback tracks: {path}")
         return fingerprint.decode("ascii"), len(header) + timeline_size + track_size
@@ -159,7 +165,7 @@ def pack(args, catalog, source):
     out.mkdir(parents=True, exist_ok=True)
     entries, shards = {}, []
     drive_ids = json.loads(args.drive_ids.read_text(encoding="utf-8")) if args.drive_ids else {}
-    manifest = {"version": 1, "trajectoryVersion": 4, "planner": SETTINGS.decode("ascii").split("|")[0], "chartVersion": catalog["version"], "chartCommit": catalog["chartCommit"],
+    manifest = {"version": 1, "trajectoryVersion": TRAJECTORY_VERSION, "planner": POLICY, "chartVersion": catalog["version"], "chartCommit": catalog["chartCommit"],
                 "shards": shards, "entries": entries}
     shard = bytearray()
 

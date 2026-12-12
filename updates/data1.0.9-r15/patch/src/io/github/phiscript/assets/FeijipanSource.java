@@ -92,9 +92,15 @@ public final class FeijipanSource {
         for(int i=0;i<files.length();i++){
             JSONObject file=files.getJSONObject(i);
             String name=file.getString("name");
-            if(OfflineCloudPlans.NAME.equals(name) && archive==null)archive=file.getString("id");
             if(!CloudPlanSource.INDEX.equals(name))continue;
-            byte[] candidate=download(share,file.getString("id"),4*1024*1024,cancel,null);
+            byte[] candidate;
+            try{
+                candidate=download(share,file.getString("id"),4*1024*1024,cancel,null);
+            }catch(IOException unavailable){
+                // Older indexes can be unavailable while a versioned ZIP is still public.
+                ChartDownload.check(cancel);
+                continue;
+            }
             if(io.github.phiscript.input.PreparedChartStore.digest(candidate).equals(hash)){
                 String path=file.getString("path");
                 directory=path.substring(0,path.length()-name.length());
@@ -105,7 +111,7 @@ public final class FeijipanSource {
         for(int i=0;i<files.length();i++){
             JSONObject file=files.getJSONObject(i);
             String name=file.getString("name");
-            if(OfflineCloudPlans.NAME.equals(name)&&(archive==null||file.getString("path").equals(directory+name)))
+            if(OfflineCloudPlans.NAME.equals(name)&&(archive==null||directory!=null&&file.getString("path").equals(directory+name)))
                 archive=file.getString("id");
             if(directory!=null&&name.matches("phigros-plans-v1-[0-9]{3}\\.bin")&&(directory+name).equals(file.getString("path")))
                 names.put(name,file.getString("id"));
@@ -122,8 +128,14 @@ public final class FeijipanSource {
         try{
             Map<String,String> files=planDirectory(share,hash,cancel);
             String id=files.get(String.format(Locale.ROOT,"phigros-plans-v1-%03d.bin",number));
-            if(id!=null)return ChartDownload.exactRange(downloadUrl(share,id),offset,length,shardBytes,cancel);
             String archive=files.get(OfflineCloudPlans.NAME);
+            if(id!=null){
+                try{return ChartDownload.exactRange(downloadUrl(share,id),offset,length,shardBytes,cancel);}
+                catch(IOException unavailable){
+                    ChartDownload.check(cancel);
+                    if(archive==null)throw unavailable;
+                }
+            }
             if(archive==null)throw new IOException("Missing current Feijipan touch shard");
             return OfflineCloudPlans.readSharedRange(downloadUrl(share,archive),packBytes,indexBytes,shards,number,offset,length,cancel);
         }catch(IOException error){throw error;}

@@ -61,6 +61,7 @@ public final class CompileCloudPlans {
         if (BlockAreaSet.count(chart) != entry.getInt("noiseCount")) throw new IOException("Noise count " + hash);
         TapMod.begin(chart);
         GesturePlan plan = ContactPlanner.build(chart, VIEW, BOUNDS, PROFILE);
+        if (plan.unavailableNotes != 0) throw new IOException("Unserved notes in " + hash + ": " + plan.unavailableNotes);
         PreparedTrajectory trajectory = PreparedTrajectory.prepare(chart, plan, PROFILE, VIEW, BOUNDS, null);
         plan = trajectory.finishGeometry(chart, plan, null);
         byte[] tracks = PreparedTrajectory.encodePortable(plan, trajectory, fingerprint);
@@ -83,7 +84,7 @@ public final class CompileCloudPlans {
             Files.deleteIfExists(temp);
         }
         System.out.println(row + " " + hash + " notes=" + chart.getNotes().size() + " noise=" + BlockAreaSet.count(chart)
-            + " omitted=" + plan.unavailableNotes + " samples=" + trajectory.sampleCount() + " ms=" + ((System.nanoTime() - start) / 1000000));
+            + " events=" + plan.events.size() + " omitted=" + plan.unavailableNotes + " samples=" + trajectory.sampleCount() + " ms=" + ((System.nanoTime() - start) / 1000000));
     }
 
     private static boolean reusable(Path path, String fingerprint) {

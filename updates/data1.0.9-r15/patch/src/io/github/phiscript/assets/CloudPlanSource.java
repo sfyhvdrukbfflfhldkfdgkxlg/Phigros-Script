@@ -21,7 +21,7 @@ final class CloudPlanSource {
     static final String INDEX="phigros-cloud-plans-v1.json";
     private static JSONObject manifest;
     static final String RECEIPT="phigros-cloud-release-v1.json";
-    static final String PLANNER="gesture-clearance-v7";
+    static final String PLANNER=PreparedTrajectory.POLICY;
     private static JSONObject release;
     private static String indexDigest;
     private static int indexBytes;

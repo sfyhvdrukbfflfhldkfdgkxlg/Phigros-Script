@@ -19,7 +19,7 @@ import org.json.JSONObject;
 public final class FeijipanRangeRegression {
     private static RandomAccessFile pack;
     private static java.lang.reflect.Method reader;
-    private static boolean v4;
+    private static boolean lengthPinned;
     private static int status=206;
     private static long served, advertised;
     private static final AtomicBoolean CANCEL=new AtomicBoolean(false);
@@ -48,7 +48,7 @@ public final class FeijipanRangeRegression {
     private static byte[] read(String hash,int indexBytes,JSONArray shards,JSONObject plan)throws Exception{
         try{
             // This regression runs against the current APK and frozen historical APKs.
-            Object identity = v4 ? (Object)Long.valueOf(pack.length()) : hash;
+            Object identity = lengthPinned ? (Object)Long.valueOf(pack.length()) : hash;
             return (byte[])reader.invoke(null,OfflineCloudPlans.SHARE_URL,identity,indexBytes,shards,
                     plan.getInt("shard"),plan.getLong("offset"),plan.getInt("length"),CANCEL);
         }catch(java.lang.reflect.InvocationTargetException wrapped){
@@ -65,8 +65,8 @@ public final class FeijipanRangeRegression {
             byte[] index=ExternalCharts.read(zip.getInputStream(zip.getEntry(CloudPlanSource.INDEX)),4*1024*1024);
             String hash=PreparedChartStore.digest(index);
             JSONObject metadata=new JSONObject(new String(index,"UTF-8")),entries=metadata.getJSONObject("entries");
-            v4=metadata.optInt("trajectoryVersion")==4;
-            reader=OfflineCloudPlans.class.getDeclaredMethod("readSharedRange",String.class,v4?long.class:String.class,
+            lengthPinned=metadata.optInt("trajectoryVersion")>=4;
+            reader=OfflineCloudPlans.class.getDeclaredMethod("readSharedRange",String.class,lengthPinned?long.class:String.class,
                     int.class,JSONArray.class,int.class,long.class,int.class,AtomicBoolean.class);
             reader.setAccessible(true);
             JSONArray shards=metadata.getJSONArray("shards");
