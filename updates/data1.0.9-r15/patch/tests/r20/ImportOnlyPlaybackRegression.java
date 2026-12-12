@@ -8,6 +8,7 @@ import io.github.phiscript.engine.Viewport;
 import io.github.phiscript.root.InputBackend;
 import io.github.phiscript.root.RootClient;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import android.graphics.Insets;
 import android.view.WindowInsets;
@@ -27,7 +28,8 @@ public final class ImportOnlyPlaybackRegression {
                 message->Unit.INSTANCE,playing,new AtomicBoolean());
             throw new AssertionError("Unprepared chart was accepted");
         } catch (IllegalStateException error) {
-            if(!error.getMessage().contains("预计算触点"))throw error;
+            String action=Locale.getDefault().equals(Locale.ENGLISH)?"Prepare touch points":"预计算触点";
+            if(error.getMessage()==null || !error.getMessage().contains(action))throw error;
         } finally {
             forbid = false;
         }
@@ -39,6 +41,21 @@ public final class ImportOnlyPlaybackRegression {
         portraitImportBounds();
         legacyNavigationBounds();
         TapMod.init(new android.content.Context());
+        Locale previous=Locale.getDefault();
+        boolean oldBackend=InputBackend.rootEnabled;
+        try {
+            for(Locale locale:new Locale[]{Locale.SIMPLIFIED_CHINESE,Locale.ENGLISH}){
+                Locale.setDefault(locale);
+                checkPlaybackMisses();
+            }
+        } finally {
+            Locale.setDefault(previous);
+            InputBackend.rootEnabled=oldBackend;
+        }
+        System.out.println("PASS landscape insets and 12 Chinese/English Root/accessibility misses rejected before planning, connection or dispatch.");
+    }
+
+    private static void checkPlaybackMisses() throws Exception {
         for(boolean root:new boolean[]{false,true}){
             InputBackend.rootEnabled=root;
             TouchService service=new TouchService();
@@ -59,8 +76,6 @@ public final class ImportOnlyPlaybackRegression {
             AppSettings.inward=!old;
             try{reject(service,chart,VIEW);}finally{AppSettings.inward=old;}
         }
-        InputBackend.rootEnabled=false;
-        System.out.println("PASS landscape insets restored at import and six Root/accessibility misses rejected before planning, connection or dispatch.");
     }
     private static void legacyNavigationBounds() {
         int api = android.os.Build.VERSION.SDK_INT;
