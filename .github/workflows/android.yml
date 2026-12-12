@@ -1,8 +1,15 @@
-name: Build Android APK
+name: Build legacy Alpha APK
 on:
   push:
     branches: [main]
-    paths-ignore: ['.github/workflows/release.yml']
+    # Only the original Gradle app uses the cached Alpha signing identity.
+    paths:
+      - app/**
+      - gradle/**
+      - gradle.properties
+      - gradlew*
+      - '*.gradle.kts'
+      - .github/scripts/signing.py
   workflow_dispatch:
 permissions:
   contents: read

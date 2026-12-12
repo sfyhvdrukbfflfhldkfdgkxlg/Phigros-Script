@@ -1,0 +1,46 @@
+name: Test gesture planner
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/gesture-tests.yml
+      - updates/data1.0.9-r15/patch/src/**
+      - updates/data1.0.9-r15/patch/tests/**
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: updates/data1.0.9-r15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: updates/data1.0.9-r15/patch
+      - name: Verify the R15 baseline and host test tools
+        run: |
+          mkdir -p upload tools/platform/android-35 tools/dex2jar
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+          fi
+          ln -s "$ANDROID_HOME/platforms/android-35/android.jar" tools/platform/android-35/android.jar
+          maven=https://repo.maven.apache.org/maven2
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/data1.0.9-r15/PhigrosScript_data1.0.9-r15.apk" -o upload/baseline-r15.apk
+          curl -fsSL --retry 3 https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip -o tools/dex.zip
+          curl -fsSL --retry 3 "$maven/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar" -o tools/ecj.jar
+          curl -fsSL --retry 3 "$maven/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.jar" -o tools/kotlin.jar
+          curl -fsSL --retry 3 "$maven/org/json/json/20240303/json-20240303.jar" -o tools/json.jar
+          sha256sum --check <<'DIGESTS'
+          d7d38b37f3ba821261c5c9917366c5600d7432c5836a1b8fb4e2b27bba58c5b8  upload/baseline-r15.apk
+          ee7c45eb3c1d2474a6145d8d447e651a736a22d9664b6d3d3be5a5a817dda23a  tools/dex.zip
+          01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948  tools/ecj.jar
+          f31cc53f105a7e48c093683bbd5437561d1233920513774b470805641bedbc09  tools/kotlin.jar
+          3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  tools/json.jar
+          DIGESTS
+          unzip -q tools/dex.zip -d tools/dex2jar
+      - name: Check gesture timing, noise avoidance, playback and cache compatibility
+        run: python3 patch/tests/planner/run_planner.py
