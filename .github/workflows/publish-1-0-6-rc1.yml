@@ -40,6 +40,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: updates/1.0.6-rc1/release-data
       - name: Restore and authenticate the tested APK
+        shell: bash
         run: |
           test "$(git -C inputs rev-parse HEAD)" = "$INPUT_SHA"
           mkdir -p "$WORK"
@@ -54,7 +55,18 @@ jobs:
           apk="$WORK/dist/PhigrosScript_1.0.6-rc1.apk"
           bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$bt/apksigner" verify --verbose --print-certs "$apk" | tee "$WORK/cert.txt"
-          grep -Fq "Signer #1 certificate SHA-256 digest: a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc" "$WORK/cert.txt"
+          python3 - "$RC/release.json" "$WORK/cert.txt" <<'PY'
+          import json, pathlib, re, sys
+          manifest, report = map(pathlib.Path, sys.argv[1:])
+          expected = json.loads(manifest.read_bytes())["certificateSHA256"]
+          lines = report.read_text("utf-8").splitlines()
+          digests = {s.split(" certificate SHA-256 digest: ")[1] for s in lines if " certificate SHA-256 digest: " in s}
+          if "Number of signers: 1" not in lines or not re.fullmatch("[a-f0-9]{64}", expected) or digests != {expected}:
+              raise SystemExit("APK signer does not match the release manifest")
+          for version in (2, 3):
+              if f"Verified using v{version} scheme (APK Signature Scheme v{version}): true" not in lines:
+                  raise SystemExit(f"Missing v{version} signature")
+          PY
           "$bt/zipalign" -c -P 16 4 "$apk"
           python3 "$RC/publish.py" source "$WORK/dist"
       - name: Fetch chart geometry inputs and verified host dependencies
