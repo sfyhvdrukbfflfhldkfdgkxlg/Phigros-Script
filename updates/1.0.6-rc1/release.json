@@ -1,4 +1,5 @@
 {
+  "numpy": "2.5.3",
   "app": {
     "size": 50722342,
     "sha256": "13a2ab818a122695251a5c02e109c08fce351a4ddf822af239fb198cb9de4f3f",
