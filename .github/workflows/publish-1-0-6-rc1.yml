@@ -1,0 +1,110 @@
+name: Publish Phigros Script 1.0.6-rc1
+on:
+  push:
+    branches: [main]
+    paths:
+      - updates/1.0.6-rc1/release.json
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-1-0-6-rc1
+  cancel-in-progress: false
+jobs:
+  prerelease:
+    if: github.repository == 'sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    permissions:
+      contents: write
+    env:
+      RC: updates/1.0.6-rc1
+      ROOT: updates/data1.0.9-r15
+      INPUT_SHA: c9e1f284590ad16766dbd0d9a60dd4a06f5a6f4b
+      WORK: ${{ github.workspace }}/.candidate-output
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            updates/1.0.6-rc1
+            updates/1.0.5
+            updates/data1.0.9-r15/patch
+            .github/scripts/data1_1_1
+            .github/workflows
+      - name: Fetch only the pinned signed delta and simulator inputs
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.INPUT_SHA }}
+          path: inputs
+          persist-credentials: false
+          sparse-checkout: updates/1.0.6-rc1/release-data
+      - name: Restore and authenticate the tested APK
+        run: |
+          test "$(git -C inputs rev-parse HEAD)" = "$INPUT_SHA"
+          mkdir -p "$WORK"
+          python3 -m venv "$WORK/venv"
+          echo "$WORK/venv/bin" >> "$GITHUB_PATH"
+          "$WORK/venv/bin/pip" install --only-binary=:all: numpy==2.2.6
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download"
+          curl -fsSL --retry 4 "$url/1.0.5/PhigrosScript_1.0.5.apk" -o "$WORK/PhigrosScript_1.0.5.apk"
+          "$WORK/venv/bin/python" "$RC/bundle.py" restore "$WORK" --inputs "inputs/$RC/release-data"
+          apk="$WORK/dist/PhigrosScript_1.0.6-rc1.apk"
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" | tee "$WORK/cert.txt"
+          grep -Fq "Signer #1 certificate SHA-256 digest: a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc" "$WORK/cert.txt"
+          "$bt/zipalign" -c -P 16 4 "$apk"
+          python3 "$RC/publish.py" source "$WORK/dist"
+      - name: Fetch chart geometry inputs and verified host dependencies
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download"
+          v5=Phigros_Touch_Plans_4.1.0.1_v5.zip
+          curl -fsSL --retry 4 "$url/1.0.5/$v5" -o "$WORK/$v5"
+          curl -fsSL --retry 4 --retry-all-errors "https://codeload.github.com/7aGiven/Phigros_Resource/zip/f4540e2070bf2424218d473a0352f6f717ceba70" -o "$WORK/charts.zip"
+          cd "$ROOT"
+          mkdir -p upload tools/platform/android-35 tools/dex2jar
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+          fi
+          ln -s "$ANDROID_HOME/platforms/android-35/android.jar" tools/platform/android-35/android.jar
+          maven=https://repo.maven.apache.org/maven2
+          curl -fsSL --retry 4 "$url/data1.0.9-r15/PhigrosScript_data1.0.9-r15.apk" -o upload/baseline-r15.apk
+          curl -fsSL --retry 4 https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip -o tools/dex.zip
+          curl -fsSL --retry 4 "$maven/org/eclipse/jdt/ecj/3.39.0/ecj-3.39.0.jar" -o tools/ecj.jar
+          curl -fsSL --retry 4 "$maven/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.jar" -o tools/kotlin.jar
+          curl -fsSL --retry 4 "$maven/org/json/json/20240303/json-20240303.jar" -o tools/json.jar
+          sha256sum --check <<'DIGESTS'
+          d7d38b37f3ba821261c5c9917366c5600d7432c5836a1b8fb4e2b27bba58c5b8  upload/baseline-r15.apk
+          ee7c45eb3c1d2474a6145d8d447e651a736a22d9664b6d3d3be5a5a817dda23a  tools/dex.zip
+          01f5a92ac19bb2b3bf85e295a68f2c73c264369109158b566ce9b490af982948  tools/ecj.jar
+          f31cc53f105a7e48c093683bbd5437561d1233920513774b470805641bedbc09  tools/kotlin.jar
+          3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  tools/json.jar
+          DIGESTS
+          unzip -q tools/dex.zip -d tools/dex2jar
+      - name: Reconstruct 1065 offline cases from the signed updates
+        run: |
+          python3 -u "$RC/bundle.py" models "$WORK"
+          python3 -u "$RC/bundle.py" library "$WORK"
+      - name: Replay the two displays and all six accessibility profiles
+        run: |
+          cd "$WORK/review/TouchLab"
+          node --test engine.test.cjs
+          for width in 1920 1600; do
+            opts=()
+            if [[ "$width" == "1600" ]]; then opts+=(--secondary); fi
+            node verify.cjs --lab . --report "$WORK/check-$width" --device "../verification/device-$width" --reference "../verification/baseline-$width" "${opts[@]}" --audit --masks ../verification/masks
+            for ms in 2 4 8; do
+              dir="../verification/traces-$width"
+              if [[ "$ms" != 2 ]]; then dir="$dir/callback-${ms}ms"; fi
+              node dispatch.cjs . "$dir" "$WORK/matrix-$width-$ms.json" 12345678 --matrix --audit --embedded
+            done
+          done
+      - name: Verify all grades and package the offline viewer
+        run: |
+          python3 -u "$RC/bundle.py" verify "$WORK"
+          python3 -u "$RC/bundle.py" finish "$WORK"
+          python3 "$RC/publish.py" validate "$WORK/dist"
+      - name: Upload verified assets to the prerelease and preserve the latest stable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u "$RC/publish.py" publish "$WORK/dist"

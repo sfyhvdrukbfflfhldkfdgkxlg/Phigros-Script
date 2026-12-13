@@ -107,21 +107,54 @@ public final class OfflineCloudPackRegression {
     }
 
     private static void loadSong(Context ctx) throws Exception {
+        Chart chart=loadChart(ctx,"DesultorySignals.technoplanet.0/AT.json");
+        check(chart.getNotes().size()==2026&&BlockAreaSet.count(chart)==160,"Incomplete Desultory Signals AT");
+    }
+
+    private static Chart loadChart(Context ctx,String path) throws Exception {
         JSONObject catalog;
         try (InputStream input = ctx.getAssets().open(SwordaltSource.ASSET)) {
             catalog = new JSONObject(new String(ExternalCharts.read(input, 4 * 1024 * 1024), StandardCharsets.UTF_8));
         }
         catalog.put("phiscriptCloudPlans", 1);
         ChartLibrary library = ExternalCharts.fromSwordaltCatalog(ctx, catalog);
-        String id = ExternalCharts.hash("DesultorySignals.technoplanet.0/AT.json");
+        String id = ExternalCharts.hash(path);
         for (ChartLocation row : library.getLocations()) {
             if ("AT".equals(row.getDifficulty()) && (id.equals(row.getAssetKey()) || id.equals(row.getBundleEntry()))) {
-                Chart chart = ExternalCharts.loadSelected(library, row.getSongId(), row.getDifficulty(), new AtomicBoolean(false));
-                check(chart.getNotes().size() == 2026 && BlockAreaSet.count(chart) == 160, "Incomplete Desultory Signals AT");
-                return;
+                return ExternalCharts.loadSelected(library, row.getSongId(), row.getDifficulty(), new AtomicBoolean(false));
             }
         }
-        throw new AssertionError("Desultory Signals AT missing from the catalog");
+        throw new AssertionError("Missing AT chart " + path);
+    }
+
+    private static void verifyChapter(Context ctx,Path root,JSONObject index,boolean cached)throws Exception{
+        String source=System.getProperty("phiscript.chapter");
+        if(source==null)return;
+        JSONArray rows=new JSONArray(new String(Files.readAllBytes(Paths.get(source)),StandardCharsets.UTF_8));
+        check(rows.length()==8,"Chapter IX AT coverage");
+        Set<String> seen=new HashSet<>();
+        String export=System.getProperty("phiscript.export");
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            String key=row.getString("sha1");
+            String digest=index.getJSONObject("entries").getJSONObject(key).getString("fingerprint");
+            check(seen.add(digest),"Duplicate chart");
+            GesturePlan.clearPrepared();
+            Chart chart=loadChart(ctx,row.getString("path"));
+            check(!chart.getNotes().isEmpty(),"No notes in "+key);
+            Path cache;
+            try(Stream<Path> all=Files.walk(root)){
+                cache=all.filter(path->path.getFileName().toString().startsWith(digest+".")
+                        &&path.getFileName().toString().endsWith(".ptg")).findFirst()
+                        .orElseThrow(()->new AssertionError("No device cache for "+key));
+            }
+            if(export!=null){
+                Path out=Files.createDirectories(Paths.get(export)).resolve(key+".ptg");
+                if(cached)check(Arrays.equals(Files.readAllBytes(cache),Files.readAllBytes(out)),"Cache changed on replay");
+                else Files.copy(cache,out,StandardCopyOption.REPLACE_EXISTING);
+            }
+            System.out.println("PASS "+(cached?"cached":"cold")+" AT "+row.getString("title")+" notes="+chart.getNotes().size());
+        }
     }
 
     // Run without the base pack and with all networking disabled. A stale
@@ -198,6 +231,17 @@ public final class OfflineCloudPackRegression {
                 }
             };
             Context ctx = new Context() {
+                @Override public android.content.res.Resources getResources(){
+                    return new android.content.res.Resources(){
+                        @Override public android.util.DisplayMetrics getDisplayMetrics(){
+                            android.util.DisplayMetrics m=super.getDisplayMetrics();
+                            m.widthPixels=Integer.getInteger("phiscript.width",1920);
+                            m.heightPixels=Integer.getInteger("phiscript.height",1080);
+                            m.density=Integer.getInteger("phiscript.dpi",160)/160f;
+                            return m;
+                        }
+                    };
+                }
                 @Override public AssetManager getAssets() { return assets; }
                 @Override public Object getSystemService(String name) {
                     if (!WINDOW_SERVICE.equals(name)) return super.getSystemService(name);
@@ -205,8 +249,8 @@ public final class OfflineCloudPackRegression {
                         @Override public WindowMetrics getMaximumWindowMetrics() {
                             return new WindowMetrics() {
                                 @Override public Rect getBounds() { return new Rect() {
-                                    @Override public int width() { return 1920; }
-                                    @Override public int height() { return 1080; }
+                                    @Override public int width() { return Integer.getInteger("phiscript.width",1920); }
+                                    @Override public int height() { return Integer.getInteger("phiscript.height",1080); }
                                 }; }
                             };
                         }
@@ -266,12 +310,15 @@ public final class OfflineCloudPackRegression {
             check(preparedFiles(root) == 0, "Per-chart cache was already warm");
             loadSong(ctx);
             check(preparedFiles(root) > 0, "Cold playback did not persist chart tracks");
+            if(format==5)verifyChapter(ctx,root,index,false);
             GesturePlan.clearPrepared();
             Files.move(store, directory.resolve("saved-pack.bin"));
             if (apk.getEntry("assets/phigros-cloud-delta-v1.json") != null) {
                 checkUpdates(ctx, index, hidePayloads);
             }
+            hidePayloads.set(true);
             loadSong(ctx);
+            if(format==5)verifyChapter(ctx,root,index,true);
             System.out.println("PASS offline ZIP, "+index.getJSONObject("entries").length()+" plans, "
                     +shards.length()+" verified shards, random reads, atomic rejection of bad replacement, "
                     +"network-blocked cold and cached Desultory Signals AT playback");

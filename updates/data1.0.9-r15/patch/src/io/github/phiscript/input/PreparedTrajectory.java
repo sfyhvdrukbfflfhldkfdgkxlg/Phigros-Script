@@ -12,13 +12,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Dense, physical-pixel trajectories. Invalid samples and unsafe connections
  * are explicit; lookup never evaluates a chart or searches a noise region. */
 public final class PreparedTrajectory {
-    public static final String POLICY="gesture-clearance-v8";
+    public static final String POLICY="gesture-clearance-v9";
     public static final int VERSION=5,STEP_MS=4,MAX_SAMPLES=2500000,MAX_BYTES=40*1024*1024;
     static final int MAGIC=0x50544731;
+    // Device-only flag in the link byte, above the four clearance bits.
+    private static final int REST_FLAG=0x20,REST_LEAD_MS=8;
     final IdentityHashMap<TouchEvent,Track> tracks=new IdentityHashMap<>();
     final String settings;final long salt;final Viewport view;final TouchBounds bounds;
     final GestureProfile profile;
     private final PixelAxis horizontal,vertical;
+    private final int back=TapMod.noiseLookBackMs(),ahead=TapMod.noiseLookAheadMs();
+    private final boolean guarded=TapMod.noiseAvoidanceEnabled();
 
     /** Preserve fractional clamps exactly at viewport edges. Interior codes
      * are pixel integers. The four edge values are shared by the whole chart. */
@@ -63,6 +67,9 @@ public final class PreparedTrajectory {
         float[] x,y;
         char[] aospX,aospY,aospAlternate;
         byte[] connected;
+        // Optional proof for the final device geometry, never read from portable input.
+        byte[] clearance;
+        BitSet restingEnds;
         boolean continuous,flick;
 
         void allocate(int count){
@@ -75,6 +82,25 @@ public final class PreparedTrajectory {
         }
 
         void index(){broken=new int[x.length];for(int i=1;i<x.length;i++)broken[i]=broken[i-1]+(connected[i]==0?1:0);}
+        void keepRun(int first,int last){
+            int end=last+1;
+            x=Arrays.copyOfRange(x,first,end);
+            y=Arrays.copyOfRange(y,first,end);
+            connected=Arrays.copyOfRange(connected,first,end);
+            connected[0]=0;
+            aospX=Arrays.copyOfRange(aospX,first,end);
+            aospY=Arrays.copyOfRange(aospY,first,end);
+            aospAlternate=Arrays.copyOfRange(aospAlternate,first,end);
+            int lo=start+first,hi=start+last;
+            int[] retained=new int[critical.length+2];
+            int n=0;
+            retained[n++]=lo;
+            for(int t:critical)if(t>lo&&t<hi)retained[n++]=t;
+            retained[n++]=hi;
+            critical=Arrays.copyOf(retained,n);
+            start=lo;
+            index();
+        }
         int sample(long at,boolean previous,long previousAt){
             long clamped=Math.max(start,Math.min(start+(long)x.length-1,at));
             int i=(int)(clamped-start);
@@ -135,11 +161,67 @@ public final class PreparedTrajectory {
         return track.accessibilityEndpoint(time,continuous,previousAt,priorX,priorY,horizontal,vertical);
     }
     long boundary(TouchEvent e,long now,long end){Track t=tracks.get(e);return t==null?end:t.boundary(now,end);}
+    // AOSP travels at constant arc speed. Do not stretch a rapid step change
+    // across a long quiet span before or after it. A delayed callback that
+    // already skipped the step catches up in the first few milliseconds.
+    long motionBoundary(TouchEvent e,float x,float y,long now,long end){
+        Track t=tracks.get(e);
+        if(t==null||end<=now+4||now<t.start)return end;
+        int first=(int)(now-t.start),last=(int)Math.min(end-t.start,t.x.length-1L);
+        float threshold=view.getHeight()*.08f;
+        for(int i=first;i<=last;i++){
+            if(Math.abs(t.x[i]-x)>threshold||Math.abs(t.y[i]-y)>threshold)
+                return Math.min(end,now+Math.max(4,i-first+2));
+        }
+        return end;
+    }
+    // Android traverses a Path at constant speed. A continuation cut just
+    // short of a rest can turn the entire pause into motion. Preserve the
+    // pause for flick rearming and the next sample of a fast-moving hold.
+    // Store only an index into the existing, linked, device-pixel samples.
+    static BitSet prepareRestingEnds(float[] x,float[] y,int[] broken,float height,boolean flick,AtomicBoolean cancel){
+        BitSet marks=null;
+        float min=flick?2f:height*.06f;
+        for(int i=0;i+REST_LEAD_MS+4<x.length;i++){
+            if((i&511)==0)cancelled(cancel);
+            int j=i+REST_LEAD_MS,last=Math.min(j+8,x.length-1);
+            if(broken[i]!=broken[last]||!Float.isFinite(x[i])||!Float.isFinite(x[j]))continue;
+            float dx=Math.abs(x[j]-x[i]),dy=Math.abs(y[j]-y[i]);
+            if(dx<min&&dy<min)continue;
+            // Opposite vertical holds should each favour their own DOWN lane.
+            if(!flick&&dy>dx&&Math.abs(y[j]-y[0])>Math.abs(y[i]-y[0]))continue;
+            boolean rests=true;
+            for(int k=j+1;k<=last;k++){
+                if(Math.abs(x[k]-x[j])>1||Math.abs(y[k]-y[j])>1){rests=false;break;}
+            }
+            if(!rests)continue;
+            if(marks==null)marks=new BitSet(x.length);
+            marks.set(i);
+        }
+        return marks;
+    }
+    long restingEndpoint(TouchEvent e,long up){
+        Track t=tracks.get(e);
+        return t!=null&&t.restingEnds!=null&&up>=t.start&&up-t.start<t.x.length
+                &&t.restingEnds.get((int)(up-t.start))?up+REST_LEAD_MS:up;
+    }
     boolean continuous(TouchEvent e){Track t=tracks.get(e);return t!=null&&t.continuous;}
     boolean flick(TouchEvent e){Track t=tracks.get(e);return t!=null&&t.flick;}
+    private boolean coversCurrentGuard(){
+        return guarded&&back>=TapMod.noiseLookBackMs()&&ahead>=TapMod.noiseLookAheadMs();
+    }
+    boolean certified(TouchEvent e,List<Point> path,long from,long to){
+        Track t=tracks.get(e);
+        return t!=null&&coversCurrentGuard()
+                &&DispatchClearance.covers(t.clearance,t.x,t.y,t.start,from,to,path);
+    }
     boolean stationaryTap(TouchEvent event,Point point,long from,long to){
         Track t=tracks.get(event);
-        if(t==null||event.getNote().getType()!=1||t.continuous||t.flick||from<t.start||to<from||to>=t.start+(long)t.x.length)return false;
+        return t!=null && event.getNote().getType()==1 && !t.continuous && stationary(event,point,from,to);
+    }
+    boolean stationary(TouchEvent event,Point point,long from,long to){
+        Track t=tracks.get(event);
+        if(t==null||t.flick||!coversCurrentGuard()||from<t.start||to<from||to>=t.start+(long)t.x.length)return false;
         for(int i=(int)(from-t.start);i<=to-t.start;i++){
             if(t.x[i]!=point.getX()||t.y[i]!=point.getY()||(i>from-t.start&&t.connected[i]==0))return false;
         }
@@ -259,8 +341,322 @@ public final class PreparedTrajectory {
                 track.index();
             }
         }
-        if(TapMod.avoids(chart))addHoldHandoffs(chart,events,cancel);
+        if(TapMod.avoids(chart)){
+            protectShortHeads(chart,raw,events,cancel);
+            steadyHeads(chart,raw,events,cancel);
+            mergeCoveredDrags(chart,raw,events,cancel);
+            protectRestarts(chart,raw,events,cancel);
+            addHoldHandoffs(chart,events,cancel);
+        }
         return GesturePlan.fromPrepared(events,raw.metrics(),this);
+    }
+
+    // Releasing and resuming a moving TAP creates a second physical click.
+    // For short noisy heads look for one position that can survive the whole
+    // contact. Only replace a route when its own strip and all shared drags
+    // are still covered. A flick or a necessary escape keeps its motion.
+    private void steadyHeads(Chart chart,GesturePlan raw,List<TouchEvent> events,AtomicBoolean cancel){
+        IdentityHashMap<Note,ContactPlanner.Route> routes=new IdentityHashMap<>();
+        for(ContactPlanner.Route route:raw.routes.values())routes.put(route.head,route);
+        Boolean prior=TapMod.planning.get();
+        TapMod.planning.set(true);
+        try{
+            for(TouchEvent e:events){
+                Note note=e.getNote();
+                if(note.getType()<1 || note.getType()>3)continue;
+                Track t=tracks.get(e);
+                int last=t.x.length-1;
+                if(t.flick||last<16||last>360||note.getType()==3&&last>=160||!Float.isFinite(t.x[0])
+                        ||!BlockAreaSet.overlaps(chart,t.start-TapMod.noiseLookBackMs(),e.getEndMs()+TapMod.noiseLookAheadMs()))continue;
+                ContactPlanner.Route route=routes.get(note);
+                if(route==null||route.flick)continue;
+                boolean moves=false;
+                for(int j=1;j<=last;j++)if(t.connected[j]==0 || t.x[j]!=t.x[0] || t.y[j]!=t.y[0]){moves=true;break;}
+                if(!moves)continue;
+                cancelled(cancel);
+                double sec=t.start/1000.;
+                Point center=chart.position(note,sec,view,false),normal=chart.judgeNormal(note,sec,view);
+                if(center==null||normal==null)continue;
+                double length=Math.hypot(normal.getX(),normal.getY());
+                if(!(length>1e-7))continue;
+                double nx=normal.getX()/length,ny=normal.getY()/length;
+                double max=TapMod.escapePixels(view),radius=ContactPlanner.radius(view);
+                Point head=new Point(t.x[0],t.y[0]);
+                if(steadyCandidate(chart,route,head,t,cancel))continue;
+                // A DRAG needs the exact guarded DOWN selected by ContactPlanner.
+                // Do not move it back under an upcoming TAP just to save a MOVE.
+                if(note.getType()==2)continue;
+                // Search along the judge normal and within the judgement
+                // strip. Try the closest lanes before a wider escape.
+                double stride=view.getHeight()/13.5;
+                double reach=Math.min(max,Math.hypot(view.getWidth(),view.getHeight()));
+                boolean found=false;
+                for(int i=0;i<=Math.min(56,2*(int)Math.ceil(reach/stride))&&!found;i++){
+                    cancelled(cancel);
+                    double along=((i+1)/2)*stride*(i%2==1?1:-1);
+                    for(int j=0;j<=12;j++){
+                        double across=((j+1)/2)*radius*.16*(j%2==1?1:-1);
+                        float x=(float)(center.getX()+along*nx+across*ny);
+                        float y=(float)(center.getY()+along*ny-across*nx);
+                        if(x!=bounds.x(x)||y!=bounds.y(y)||Math.hypot(x-head.getX(),y-head.getY())>max)continue;
+                        Point p=new Point(x,y);
+                        if(BlockAreaSet.nearNoise(chart,view,p,sec))continue;
+                        if(steadyCandidate(chart,route,p,t,cancel)){found=true;break;}
+                    }
+                }
+            }
+        }finally{if(prior==null)TapMod.planning.remove();else TapMod.planning.set(prior);}
+    }
+
+    private boolean steadyCandidate(Chart chart,ContactPlanner.Route route,Point p,Track t,AtomicBoolean cancel){
+        int last=t.x.length-1;
+        for(int j=last+TapMod.noiseLookAheadMs();j>=-TapMod.noiseLookBackMs();j-=4)
+            if(BlockAreaSet.touchesNoise(chart,view,p,((long)t.start+j)/1000.))return false;
+        cancelled(cancel);
+        // Include the entire hold, even where a head was shortened for a gap.
+        if(!handoffClear(chart,route.head,p,t.start,t.start+(route.head.getType()==3?last:0),cancel))return false;
+        if(route.head.getType()!=3){
+            try{TapMod.segment(chart,view,p,p,t.start,(long)t.start+last);}
+            catch(TapMod.NoSafePoint blocked){return false;}
+        }
+        float[] x=t.x,y=t.y;
+        t.x=new float[last+1];t.y=new float[last+1];
+        Arrays.fill(t.x,p.getX());Arrays.fill(t.y,p.getY());
+        if(route.head.getType()==2&&!coversDrag(chart,route.head,t,0,last)
+                ||route.uses>1&&!coversSharedDrags(chart,route,t,0,last)){
+            t.x=x;t.y=y;return false;
+        }
+        Arrays.fill(t.connected,1,t.connected.length,(byte)1);
+        for(int k=0;k<=last;k++)t.prepareAccessibility(k,horizontal,vertical);
+        t.critical=new int[]{t.start,t.start+last};
+        t.index();
+        return true;
+    }
+
+    // Revisit a yellow during the judgement window of a blue head. The
+    // planner did not yet know which TAPs could safely stay still. Avoid an
+    // extra moving pointer only if every drag on it is served by the same
+    // stationary head, through all allowed variations and pixel rounding.
+    private void mergeCoveredDrags(Chart chart,GesturePlan raw,List<TouchEvent> events,AtomicBoolean cancel){
+        Boolean prior=TapMod.planning.get();
+        TapMod.planning.set(true);
+        try{
+            int left=0;
+            List<TouchEvent> redundant=new ArrayList<>();
+            for(TouchEvent e:events){
+                if(e.getNote().getType()!=2 || e.getEndMs()-e.getStartMs()>240)continue;
+                ContactPlanner.Route route=raw.routes.get(e);
+                if(route==null||route.flick||route.uses>1&&(route.sharedDrags==null||route.sharedDrags.size()!=route.uses-1))continue;
+                long start=e.getStartMs();
+                Track drag=tracks.get(e);
+                if(stationary(e,new Point(drag.x[0],drag.y[0]),start,e.getEndMs())
+                        ||!BlockAreaSet.overlaps(chart,start-TapMod.noiseLookBackMs(),e.getEndMs()+TapMod.noiseLookAheadMs()))continue;
+                cancelled(cancel);
+                while(left<events.size()&&events.get(left).getStartMs()<start-160)left++;
+                for(int i=left;i<events.size();i++){
+                    TouchEvent head=events.get(i);
+                    if(head.getStartMs()>=e.getEndMs())break;
+                    if(head.getNote().getType()!=1||head.getEndMs()-head.getStartMs()>160)continue;
+                    // Include a blue tail that already touched the yellow up
+                    // to two frames early. Never span a long gap to do so.
+                    long hit=ContactPlanner.hit(route.head);
+                    if(head.getEndMs()<hit-32||head.getStartMs()<hit-70)continue;
+                    Track t=tracks.get(head);
+                    if(!Float.isFinite(t.x[0])||!stationary(head,new Point(t.x[0],t.y[0]),t.start,head.getEndMs()))continue;
+                    int last=t.x.length-1;
+                    if(!coversDrag(chart,route.head,t,0,last,72))continue;
+                    boolean complete=true;
+                    if(route.sharedDrags!=null)for(Note n:route.sharedDrags)
+                        if(!coversDrag(chart,n,t,0,last,72)){complete=false;break;}
+                    if(complete){
+                        t.continuous=true;
+                        redundant.add(e);
+                        break;
+                    }
+                }
+            }
+            if(!redundant.isEmpty()){
+                for(TouchEvent e:redundant)tracks.remove(e);
+                events.removeIf(e->!tracks.containsKey(e));
+            }
+        }finally{if(prior==null)TapMod.planning.remove();else TapMod.planning.set(prior);}
+    }
+
+    private void protectRestarts(Chart chart,GesturePlan raw,List<TouchEvent> events,AtomicBoolean cancel){
+        ContactRecovery recovery=null;
+        ContactPlanner.Occupancy slots=null;
+        Boolean previous=TapMod.planning.get();
+        TapMod.planning.set(true);
+        try{
+            for(int pos=0;pos<events.size();pos++){
+                cancelled(cancel);
+                TouchEvent event=events.get(pos);
+                Track t=tracks.get(event);
+                if(t.flick||t.broken[t.x.length-1]==0)continue;
+                ContactPlanner.Route route=raw.routes.get(event);
+                if(event.getNote().getType()==1&&!t.continuous&&route!=null&&route.uses==1){
+                    boolean playable=false;
+                    for(float v:t.x)if(Float.isFinite(v)){playable=true;break;}
+                    if(playable||t.x.length<=ContactRecovery.TAP_MS)continue;
+                    if(recovery==null)recovery=new ContactRecovery(chart,view,bounds,cancel);
+                    if(slots==null){
+                        slots=new ContactPlanner.Occupancy();
+                        for(TouchEvent e:events)slots.reserve(e.getStartMs(),e.getEndMs());
+                    }
+                    for(int k=0;k<=18;k++){
+                        int shift=(k%2==1?-1:1)*((k+1)/2)*8;
+                        if((long)t.start+shift<0||(long)t.start+shift+ContactRecovery.TAP_MS>Integer.MAX_VALUE)continue;
+                        int at=t.start+shift,to=at+ContactRecovery.TAP_MS;
+                        if(shift>52||!slots.room(at,to,ContactPlanner.LIMIT))continue;
+                        Point[] p=recovery.recoverTap(event.getNote(),at);
+                        if(p==null)continue;
+                        Track fresh=new Track();
+                        fresh.start=at;fresh.critical=new int[]{at,to};
+                        fresh.allocate(to-at+1);
+                        for(int i=0;i<fresh.x.length;i++){
+                            float f=i/(float)ContactRecovery.TAP_MS;
+                            fresh.x[i]=p[0].getX()+(p[1].getX()-p[0].getX())*f;
+                            fresh.y[i]=p[0].getY()+(p[1].getY()-p[0].getY())*f;
+                        }
+                        Arrays.fill(fresh.connected,1,fresh.x.length,(byte)1);
+                        for(int i=0;i<fresh.x.length;i++)fresh.prepareAccessibility(i,horizontal,vertical);
+                        fresh.index();
+                        TouchEvent replacement=new TouchEvent(event.getNote(),at,to);
+                        tracks.remove(event);tracks.put(replacement,fresh);
+                        events.set(pos,replacement);slots.reserve(at,to);
+                        break;
+                    }
+                    continue;
+                }
+                if(event.getNote().getType()!=3)continue;
+                for(int i=48;i<t.x.length;i++){
+                    if(t.connected[i]!=0||!Float.isFinite(t.x[i]))continue;
+                    int at=t.start+i;
+                    boolean shared=false;
+                    if(route!=null&&route.sharedDrags!=null)for(Note drag:route.sharedDrags){
+                        if(Math.abs(ContactPlanner.hit(drag)-at)<=104){shared=true;break;}
+                    }
+                    if(shared)continue;
+                    // A spent hold tail shorter than one input frame should not
+                    // become another DOWN. Use the same rule on both backends.
+                    if(t.x.length-i<=16){
+                        int cut=i-1;
+                        while(cut>=0&&!Float.isFinite(t.x[cut]))cut--;
+                        if(cut>=24&&t.x.length-1-cut<=32&&t.broken[cut]==t.broken[cut-20]){
+                            t.keepRun(0,cut);
+                            TouchEvent replacement=new TouchEvent(event.getNote(),t.start,t.start+cut);
+                            tracks.remove(event);tracks.put(replacement,t);
+                            events.set(pos,replacement);
+                            break;
+                        }
+                    }
+                    if(i+ContactRecovery.REJOIN_MS>=t.x.length||t.broken[i]!=t.broken[i+ContactRecovery.REJOIN_MS])continue;
+                    if(recovery==null)recovery=new ContactRecovery(chart,view,bounds,cancel);
+                    if(recovery.protectRestart(event.getNote(),at,t.x,t.y,i)){
+                        for(int k=i;k<i+ContactRecovery.REJOIN_MS;k++)t.prepareAccessibility(k,horizontal,vertical);
+                    }
+                }
+            }
+            if(slots!=null)events.sort((a,b)->{
+                int d=Long.compare(a.getStartMs(),b.getStartMs());
+                return d!=0?d:Integer.compare(a.getNote().getId(),b.getNote().getId());
+            });
+        }finally{if(previous==null)TapMod.planning.remove();else TapMod.planning.set(previous);}
+    }
+
+    // A broken tap tail is another physical DOWN. In a dense passage the
+    // second press can take the next TAP/HOLD before its own finger arrives.
+    // Select one already-certified span. Never join points across a hazard.
+    private void protectShortHeads(Chart chart,GesturePlan raw,List<TouchEvent> events,AtomicBoolean cancel){
+        boolean changed=false;
+        Boolean prior=TapMod.planning.get();
+        TapMod.planning.set(true);
+        try{
+            for(int i=0;i<events.size();i++){
+                cancelled(cancel);
+                TouchEvent e=events.get(i);
+                int type=e.getNote().getType();
+                if(type!=1&&type!=3)continue;
+                Track track=tracks.get(e);
+                int end=track.x.length-1;
+                if(track.flick||end>=160||track.broken[end]==0)continue;
+                ContactPlanner.Route route=raw.routes.get(e);
+                if(route==null)continue;
+                int best=-1,until=-1;
+                for(int lo=0;lo<end&&lo<=20;){
+                    if(!Float.isFinite(track.x[lo])){lo++;continue;}
+                    int hi=lo;
+                    while(hi<end&&track.connected[hi+1]!=0)hi++;
+                    int duration=hi-lo;
+                    boolean enough=duration>=16&&(type==1||duration>=20&&end-hi<=40);
+                    if(enough&&route.uses>1&&(lo!=0||track.start+hi<route.free)){
+                        enough=coversSharedDrags(chart,route,track,lo,hi);
+                    }
+                    if(enough&&(best<0||duration>until-best)&&
+                            withinHead(chart,e.getNote(),track,lo)){
+                        best=lo;until=hi;
+                        if(lo==0)break;
+                    }
+                    lo=hi+1;
+                }
+                if(best<0)continue;
+                track.keepRun(best,until);
+                TouchEvent replacement=new TouchEvent(e.getNote(),track.start,track.start+track.x.length-1);
+                tracks.remove(e);
+                tracks.put(replacement,track);
+                events.set(i,replacement);
+                changed|=best!=0;
+            }
+        }finally{if(prior==null)TapMod.planning.remove();else TapMod.planning.set(prior);}
+        if(changed)events.sort((a,b)->{
+            int d=Long.compare(a.getStartMs(),b.getStartMs());
+            return d!=0?d:Integer.compare(a.getNote().getId(),b.getNote().getId());
+        });
+    }
+
+    // A forced UP can divide the nominal yellow dwell. One run can
+    // replace it only if every shared yellow has an uninterrupted 60 Hz
+    // frame in its strip for *every* permitted delay, drift and pixel rounding.
+    // Keep the original route for any other use, including a flick.
+    private boolean coversSharedDrags(Chart chart,ContactPlanner.Route route,Track track,int down,int up){
+        if(up-down<17||route.flick||route.sharedDrags==null||route.sharedDrags.size()!=route.uses-1)return false;
+        for(Note drag:route.sharedDrags)if(!coversDrag(chart,drag,track,down,up))return false;
+        return true;
+    }
+    private boolean coversDrag(Chart chart,Note drag,Track track,int down,int up){
+        return coversDrag(chart,drag,track,down,up,60);
+    }
+    private boolean coversDrag(Chart chart,Note drag,Track track,int down,int up,int window){
+        double inset=view.getHeight()*ContactVariation.MAX_DRIFT_PERMILLE/1000.+2;
+        double limit=ContactPlanner.radius(view)-inset;
+        if(!(limit>0))return false;
+        long hit=ContactPlanner.hit(drag);
+        int run=0;
+        for(int j=down;j<up&&run<17;j++){
+            long t=(long)track.start+j;
+            if(t<hit-window||t+ContactVariation.MAX_DELAY_MS>hit+window){run=0;continue;}
+            boolean valid=true;
+            for(int delay=0;delay<=ContactVariation.MAX_DELAY_MS;delay++){
+                double sec=(t+delay)/1000.;
+                Point center=chart.position(drag,sec,view,false),normal=chart.judgeNormal(drag,sec,view);
+                if(center==null||normal==null){valid=false;break;}
+                double m=Math.hypot(normal.getX(),normal.getY());
+                double error=Math.abs((track.x[j]-center.getX())*normal.getY()
+                        -(track.y[j]-center.getY())*normal.getX());
+                if(!(m>1e-7&&error<=limit*m)){valid=false;break;}
+            }
+            run=valid?run+1:0;
+        }
+        return run>=17;
+    }
+
+    private boolean withinHead(Chart chart,Note note,Track track,int index){
+        double sec=(track.start+index)/1000.;
+        Point center=chart.position(note,sec,view,false),normal=chart.judgeNormal(note,sec,view);
+        if(center==null||normal==null)return false;
+        double m=Math.hypot(normal.getX(),normal.getY());
+        return m>1e-7&&Math.abs((track.x[index]-center.getX())*normal.getY()
+                -(track.y[index]-center.getY())*normal.getX())<=(ContactPlanner.radius(view)+.01)*m;
     }
 
     /** Commit device-specific timing and vertical translation once, after routing. */
@@ -298,6 +694,10 @@ public final class PreparedTrajectory {
                         track.prepareAccessibility(k,horizontal,vertical);
                     }
                 }
+                track.clearance=DispatchClearance.prepare(chart,view,track.start,track.x,track.y,
+                        event.getNote().getType()==3&&track.x.length>160,cancel);
+                if(track.flick||event.getNote().getType()==3)
+                    track.restingEnds=prepareRestingEnds(track.x,track.y,track.broken,view.getHeight(),track.flick,cancel);
                 output.add(event);
             }
             i=end;
@@ -412,8 +812,9 @@ public final class PreparedTrajectory {
     private static final int SAMPLE_BYTES=15;
     private static final int SAMPLES_PER_BLOCK=1024;
 
-    private static void readSamples(DataInputStream in,int count,Track output,PixelAxis horizontal,PixelAxis vertical,ByteBuffer block)throws IOException{
+    private static void readSamples(DataInputStream in,int count,Track output,PixelAxis horizontal,PixelAxis vertical,ByteBuffer block,boolean portable)throws IOException{
         boolean previousFinite=false;
+        int linkedThrough=-1;
         for(int i=0;i<count;i++){
             if(i%SAMPLES_PER_BLOCK==0){
                 if(Thread.currentThread().isInterrupted())throw new java.util.concurrent.CancellationException(tr("已取消触点缓存检查"));
@@ -422,13 +823,18 @@ public final class PreparedTrajectory {
                 ((java.nio.Buffer)block).rewind();
             }
             float x=block.getFloat(),y=block.getFloat();
-            int connection=block.get()&255;
+            int flags=block.get()&255,connection=flags&1,clearance=(flags&~REST_FLAG)>>>1;
+            boolean rest=(flags&REST_FLAG)!=0;
             char aospX=block.getChar(),aospY=block.getChar(),alternate=block.getChar();
             boolean finite=Float.isFinite(x)&&Float.isFinite(y);
             if(Float.isFinite(x)!=Float.isFinite(y)||Float.isInfinite(x)||Float.isInfinite(y)||
                     finite&&(!horizontal.contains(x)||!vertical.contains(y))||
-                    connection>1||connection==1&&(i==0||!finite||!previousFinite))
+                    !DispatchClearance.valid(clearance)||clearance!=0&&(portable||!finite)
+                    ||rest&&(portable||!finite||i+REST_LEAD_MS+4>=count)
+                    ||connection==0&&i<=linkedThrough
+                    ||connection==1&&(i==0||!finite||!previousFinite))
                 throw new IOException(tr("预计算坐标损坏"));
+            if(rest)linkedThrough=i+REST_LEAD_MS+4;
 
             if(finite){
                 float px=horizontal.coordinate(aospX),py=vertical.coordinate(aospY);
@@ -447,6 +853,14 @@ public final class PreparedTrajectory {
                 output.x[i]=x;
                 output.y[i]=y;
                 output.connected[i]=(byte)connection;
+                if(rest){
+                    if(output.restingEnds==null)output.restingEnds=new BitSet(count);
+                    output.restingEnds.set(i);
+                }
+                if(clearance!=0){
+                    if(output.clearance==null)output.clearance=new byte[count];
+                    output.clearance[i]=(byte)clearance;
+                }
                 output.aospX[i]=aospX;
                 output.aospY[i]=aospY;
                 output.aospAlternate[i]=alternate;
@@ -559,8 +973,9 @@ public final class PreparedTrajectory {
         ByteBuffer block=ByteBuffer.allocate(SAMPLES_PER_BLOCK*SAMPLE_BYTES);
         long lastStart=Long.MIN_VALUE;
         int total=0,lastId=Integer.MIN_VALUE;
-        boolean project=destination!=null && (!view.equals(destination)||!same(bounds,destinationBounds)
+        boolean revalidate=destination!=null && (!view.equals(destination)
                 ||TapMod.noiseLookBackMs()!=4||TapMod.noiseLookAheadMs()!=12);
+        boolean project=destination!=null && (revalidate||!same(bounds,destinationBounds));
         int emptyTracks=0;
         for(int n=0;n<count;n++){
             int id=in.readInt();
@@ -587,9 +1002,9 @@ public final class PreparedTrajectory {
                 events.add(event);
                 prepared.tracks.put(event,track);
             }
-            readSamples(in,samples,track,inputX,inputY,block);
+            readSamples(in,samples,track,inputX,inputY,block,portable);
             readBoundaries(in,samples,track);
-            if(project&&!prepared.mapCloudTrack(track,chart,view,true,cancel))emptyTracks++;
+            if(project&&!prepared.mapCloudTrack(track,chart,view,revalidate,cancel))emptyTracks++;
             if(track!=null)track.index();
         }
         if(body.remaining!=0)throw new IOException(tr("预计算文件含多余数据"));
@@ -604,8 +1019,14 @@ public final class PreparedTrajectory {
         if(destination!=null)return prepared.finishDevice(chart,events,metrics,cancel,null);
         return GesturePlan.fromPrepared(events,metrics,prepared);
     }
-    private boolean mapCloudTrack(Track track,Chart chart,Viewport source,boolean portableCloud,AtomicBoolean cancel)throws IOException{
+    private boolean mapCloudTrack(Track track,Chart chart,Viewport source,boolean revalidate,AtomicBoolean cancel)throws IOException{
         float scaleX=view.getWidth()/source.getWidth(),scaleY=view.getHeight()/source.getHeight();
+        // The cloud planner already chose the side of each obstacle. When the
+        // only change is uniform scaling, moving an otherwise clear sample by a
+        // second soft margin can cut across a hole and manufacture a new DOWN.
+        // Always recheck the hard footprint, rounded pixels and incoming leg.
+        boolean newGeometry=(double)view.getWidth()*source.getHeight()!=(double)view.getHeight()*source.getWidth()
+                ||TapMod.noiseLookBackMs()!=4||TapMod.noiseLookAheadMs()!=12;
         boolean hasNoise=TapMod.avoids(chart),previousClipped=false;
         boolean playable=false;
         Point previous=null;
@@ -621,11 +1042,14 @@ public final class PreparedTrajectory {
                 long time=(long)track.start+i;
                 // Clipping at a system inset changes the certified segment. Do not publish a
                 // modified contact across a noise region, even if both endpoints remain clear.
-                if((portableCloud||clipped||previousClipped)&&BlockAreaSet.overlaps(chart,time-1-TapMod.noiseLookBackMs(),time+TapMod.noiseLookAheadMs())){
+                // Unchanged positions in the same viewport have already passed
+                // the timing and path checks. Rebuild pixel codes for new bounds,
+                // but only revisit geometry when a coordinate actually moved.
+                if((revalidate||clipped||previousClipped)&&BlockAreaSet.overlaps(chart,time-1-TapMod.noiseLookBackMs(),time+TapMod.noiseLookAheadMs())){
                     Point authored=current;
                     boolean safe=TapMod.clearAt(chart,view,current,time/1000.0);
-                    if(!safe || portableCloud && !track.flick && BlockAreaSet.nearNoise(chart,view,current,time/1000.0)){
-                        current=portableCloud?nearbyCloudPoint(chart,current,time,safe):null;
+                    if(!safe || (clipped||newGeometry) && !track.flick && BlockAreaSet.nearNoise(chart,view,current,time/1000.0)){
+                        current=nearbyCloudPoint(chart,current,time,safe);
                     }
                     if(current==null){
                         track.x[i]=track.y[i]=Float.NaN;
@@ -638,7 +1062,9 @@ public final class PreparedTrajectory {
                     if(track.connected[i]!=0&&previous!=null){
                         try{TapMod.segment(chart,view,previous,current,time-1,time);}
                         catch(TapMod.NoSafePoint blocked){
-                            if(safe && authored!=current){
+                            Point linked=!clipped&&!newGeometry?connectedPixel(chart,previous,authored,time):null;
+                            if(linked!=null)current=linked;
+                            else if(safe && authored!=current){
                                 try{
                                     TapMod.segment(chart,view,previous,authored,time-1,time);
                                     current=authored;
@@ -650,12 +1076,31 @@ public final class PreparedTrajectory {
                     track.y[i]=current.getY();
                 }
                 if(previous==null)track.connected[i]=0;
-                previous=current;previousClipped=clipped;
+                previous=current;previousClipped=clipped||track.x[i]!=x||track.y[i]!=y;
             }
             track.prepareAccessibility(i,horizontal,vertical);
             playable=true;
         }
         return playable;
+    }
+
+    // A different display can round a valid sub-pixel contact towards an
+    // obstacle. Try neighbouring device pixels before splitting the finger.
+    // Each trial must pass both the float/pixel footprint and the entire leg.
+    private Point connectedPixel(Chart chart,Point prior,Point authored,long time){
+        float x=authored.getX(),y=authored.getY();
+        for(int ring=0;ring<=3;ring++){
+            for(int i=0;i<(ring==0?1:8);i++){
+                double angle=i*Math.PI/4;
+                Point candidate=new Point(bounds.x(Math.round(x+ring*Math.cos(angle))),
+                        bounds.y(Math.round(y+ring*Math.sin(angle))));
+                try{
+                    TapMod.segment(chart,view,prior,candidate,time-1,time);
+                    return candidate;
+                }catch(TapMod.NoSafePoint crossing){/* Try the other side of this pixel. */}
+            }
+        }
+        return null;
     }
 
     // Portable cloud archives contain routed contacts but no moving judge-line normals.
@@ -700,12 +1145,16 @@ public final class PreparedTrajectory {
         // ByteBuffer's default big-endian layout matches DataInputStream.
         ByteBuffer encoded=ByteBuffer.allocate((int)length);
         encoded.put(header.toByteArray());
+        boolean device=!settings.equals(PreparedChartStore.PORTABLE_SETTINGS);
         for(TouchEvent e:plan.events){
             Track t=p.tracks.get(e);
             encoded.putInt(e.getNote().getId()).putLong(e.getStartMs()).putLong(e.getEndMs());
             encoded.put((byte)(t.continuous?1:0)).put((byte)(t.flick?1:0)).putInt(t.x.length);
             for(int i=0;i<t.x.length;i++){
-                encoded.putFloat(t.x[i]).putFloat(t.y[i]).put(t.connected[i]);
+                int flags=t.connected[i];
+                if(device && t.clearance!=null)flags|=t.clearance[i]<<1;
+                if(device && t.restingEnds!=null&&t.restingEnds.get(i))flags|=REST_FLAG;
+                encoded.putFloat(t.x[i]).putFloat(t.y[i]).put((byte)flags);
                 encoded.putChar(t.aospX[i]).putChar(t.aospY[i]).putChar(t.aospAlternate[i]);
             }
             writeBoundaries(encoded,t);

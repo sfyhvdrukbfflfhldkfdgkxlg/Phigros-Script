@@ -96,6 +96,7 @@ public final class ChartMultiTouchPlayer {
             if(!channel.reusesIds())status.invoke(tr("此系统的无障碍触点复用受限，密集长按建议使用 Root 模式"));
             status.invoke(tr("多点演奏：连接手势 ")+plan.connectedGroups+tr(" 组独立轨迹，蓝键保留按下，黄键滑接，红键来回滑动"));
             List<TouchEvent> blockedContacts=new ArrayList<>();
+            java.util.Set<TouchEvent> released=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             int cursor = 0;
             int strokeLimit = Math.min(GestureDescription.getMaxStrokeCount(), GestureChannel.POINTER_LIMIT);
             boolean warned = false;
@@ -111,8 +112,13 @@ public final class ChartMultiTouchPlayer {
                 }
                 ChartPlaybackClock.Slice timing=clock.snapshot(wall);
                 long now = timing.chartAt(wall);
-                for(int i=blockedContacts.size()-1;i>=0;i--)
-                    if(blockedContacts.get(i).getEndMs()<=now)blockedContacts.remove(i);
+                for(int i=blockedContacts.size()-1;i>=0;i--){
+                    TouchEvent retry=blockedContacts.get(i);
+                    if(retry.getEndMs()<=now||released.contains(retry)&&!resumeAfterDown(plan,retry,now)){
+                        blockedContacts.remove(i);
+                        released.remove(retry);
+                    }
+                }
                 if (active.isEmpty() && blockedContacts.isEmpty() && cursor < events.size()
                         && events.get(cursor).getStartMs() > now + 24) {
                     GestureChannel.sleep(Math.max(1,Math.min(10, timing.wallAt(events.get(cursor).getStartMs()-24)-wall)));
@@ -121,9 +127,28 @@ public final class ChartMultiTouchPlayer {
                 // Expired one-shots are dropped, not replayed in a dense burst.
                 while (cursor < events.size() && events.get(cursor).getEndMs() <= now){cursor++;skipped++;}
                 if (active.isEmpty() && blockedContacts.isEmpty() && cursor >= events.size()) break;
+                if(active.isEmpty()&&blockedContacts.isEmpty()&&TapMod.avoids(chart)
+                        &&BlockAreaSet.overlaps(chart,now-TapMod.noiseLookBackMs(),now+96+TapMod.noiseLookAheadMs())){
+                    GestureBatch<TouchEvent> group=stationaryGroup(events,cursor,
+                            Math.min(strokeLimit,channel.availableStarts()),plan,timing,wall);
+                    if(group!=null){
+                        long sent=SystemClock.uptimeMillis();
+                        for(int j=0;j<group.starts;j++){
+                            TouchEvent head=events.get(cursor+j);
+                            maxLate=Math.max(maxLate,timing.chartAt(sent+group.startOffset(head))-head.getStartMs());
+                        }
+                        channel.send(group);
+                        cursor+=group.starts;
+                        continue;
+                    }
+                }
                 boolean expired=false;
                 for (TouchEvent held : active.keySet()) if (held.getEndMs()<=now) expired=true;
-                if (expired) {
+                // When capacity allows an expired finger can lift on the 1 ms
+                // handshake of the next ordinary batch. A separate callback
+                // would unnecessarily delay the next chord by an input frame.
+                boolean combineLift=expired&&cursor<events.size()&&active.size()<strokeLimit&&channel.availableStarts()>0;
+                if (expired&&!combineLift) {
                     // The callback can arrive after a chart tail. Lift those
                     // fingers before admitting a replacement chord, while
                     // preserving every other continuing finger.
@@ -137,7 +162,9 @@ public final class ChartMultiTouchPlayer {
                                 keep=false;interruptions.record(entry.getKey(),now,"retire","held point unsafe",retirePrepareDeadline);
                             }}
                             catch(TapMod.NoSafePoint blocked){keep=false;interruptions.record(entry.getKey(),now,"retire",blocked.getMessage(),retirePrepareDeadline);}
-                            if(!keep)blockedContacts.add(entry.getKey());
+                            if(!keep&&resumeAfterDown(plan,entry.getKey(),now)){
+                                blockedContacts.add(entry.getKey());released.add(entry.getKey());
+                            }
                         }
                         retirement.add(entry.getKey(),live,
                             GestureChannel.path(live.x,live.y,live.x,live.y),0,1,
@@ -165,7 +192,9 @@ public final class ChartMultiTouchPlayer {
                             return !keep;
                         }));
                         submissionRejected+=new java.util.HashSet<>(rejected).size();
-                        for(TouchEvent event:rejected)if(event.getEndMs()>timing.chartAt(done)&&!blockedContacts.contains(event))blockedContacts.add(event);
+                        for(TouchEvent event:rejected)if(resumeAfterDown(plan,event,timing.chartAt(done))&&!blockedContacts.contains(event)){
+                            blockedContacts.add(event);released.add(event);
+                        }
                     }
                     Map<TouchEvent,GestureChannel.Live> previous=active;
                     active=retirement.next;
@@ -187,12 +216,15 @@ public final class ChartMultiTouchPlayer {
                 if (!active.isEmpty() && ((incoming > channel.availableStarts() && !naturalEnd)
                         || channel.oldChain())) {
                     for(TouchEvent held:active.keySet())interruptions.record(held,now,"reopen","pointer capacity or chain reset",Long.MAX_VALUE);
-                    resume.addAll(active.keySet());
+                    for(TouchEvent held:active.keySet())if(resumeAfterDown(plan,held,now)){
+                        resume.add(held);released.add(held);
+                    }
                     channel.finish(active.values());
                     active.clear();
                     wall=SystemClock.uptimeMillis();timing=clock.snapshot(wall);now=timing.chartAt(wall);
                     for (int i=resume.size()-1;i>=0;i--)
-                        if (resume.get(i).getEndMs()<=now) resume.remove(i);
+                        if (resume.get(i).getEndMs()<=now || released.contains(resume.get(i))
+                                &&!resumeAfterDown(plan,resume.get(i),now)) released.remove(resume.remove(i));
                     if (resume.isEmpty()) continue;
                 }
                 int capacity=Math.min(strokeLimit, active.size()+channel.availableStarts());
@@ -203,7 +235,12 @@ public final class ChartMultiTouchPlayer {
                 if(noiseWindow)end=Math.min(end,now+12);
                 if(TapMod.avoids(chart) && io.github.phiscript.engine.BlockAreaSet.overlaps(chart,now,end))
                     end=Math.min(end,Math.max(now+1,timing.chartAt(wall+8)));
-                for(TouchEvent held:active.keySet())end=plan.nextBoundary(held,now,end);
+                for(Map.Entry<TouchEvent,GestureChannel.Live> entry:active.entrySet()){
+                    TouchEvent held=entry.getKey();
+                    end=plan.nextBoundary(held,now,end);
+                    if(!noiseWindow&&held.getNote().getType()==3)
+                        end=plan.motionBoundary(held,entry.getValue(),now,end);
+                }
                 for(TouchEvent held:resume)end=plan.nextBoundary(held,now,end);
                 for(int i=cursor;i<events.size()&&events.get(i).getStartMs()<end;i++){
                     TouchEvent head=events.get(i);
@@ -265,7 +302,9 @@ public final class ChartMultiTouchPlayer {
                 }
                 GestureBatch<TouchEvent> batch = new GestureBatch<>();
                 Map<TouchEvent,List<Point>> submittedPaths=new java.util.IdentityHashMap<>();
-                final long constructionDeadline=noiseWindow?System.nanoTime()+8000000L:Long.MAX_VALUE;
+                // No geometry search is performed during a prepared read.
+                // Actual wall age is checked after rebase, even for proved paths.
+                final long constructionDeadline=noiseWindow&&!plan.hasPreparedTrajectory()?System.nanoTime()+8000000L:Long.MAX_VALUE;
                 boolean[] bounded = new boolean[1];
                 // The first step of a continued gesture must contain exactly
                 // the old pointers. New fingers join strictly after that step.
@@ -273,23 +312,50 @@ public final class ChartMultiTouchPlayer {
                 for (Map.Entry<TouchEvent, GestureChannel.Live> entry : work.entrySet()) {
                     TouchEvent e = entry.getKey();
                     GestureChannel.Live prior = entry.getValue();
+                    if(prior!=null && e.getEndMs()<=now){
+                        batch.add(e,prior,GestureChannel.path(prior.x,prior.y,prior.x,prior.y),0,1,false,prior.x,prior.y);
+                        continue;
+                    }
                     // The continuation handshake is measured in wall milliseconds,
                     // including while the chart clock is slewing faster or slower.
                     long downWall=prior==null?Math.max(wall+newPointerOffset,timing.wallAt(e.getStartMs())):wall;
                     long down=timing.chartAt(downWall);
+                    if(prior==null&&released.contains(e)&&!resumeAfterDown(plan,e,down)){
+                        released.remove(e);
+                        continue;
+                    }
                     if(prior==null&&down>=e.getEndMs()){skipped++;continue;}
                     long up = Math.max(down + 1, Math.min(e.getEndMs(), end));
                     boolean keep = e.getEndMs() > end;
                     try {
                         checkConstructionBudget(constructionDeadline);
-                        Point from = prior == null ? safety.point(plan,chart, e, down, viewport, screen, bounded)
+                        // A delayed DOWN on the moving part of a yellow approach
+                        // can steal a future tap. Start at the saved entry point.
+                        // The submitted arc still passes the full noise checks.
+                        long origin=e.getNote().getType()==2&&newHeads.contains(e)&&down-e.getStartMs()<=32
+                                ?e.getStartMs():down;
+                        Point from = prior == null ? safety.point(plan,chart,e,origin,viewport,screen,bounded)
                             : new Point(prior.x, prior.y);
                         checkConstructionBudget(constructionDeadline);
                         Point to;
+                        // A moving wall must not catch a long note while Android
+                        // waits for its next continuation. Use an archived point
+                        // ahead of the callback, keeping the original DOWN and
+                        // all link boundaries. The final arc is checked at the
+                        // actual submission time, not the sampled future time.
+                        long target=up;
+                        if(noiseWindow&&keep&&e.getNote().getType()==3&&e.getEndMs()-e.getStartMs()>=160){
+                            target=Math.min(e.getEndMs(),up+DispatchClearance.HOLD_LEAD_MS);
+                        }
+                        // A moving noise window always takes precedence over
+                        // the optional rest endpoint stored with the contact.
+                        if(!noiseWindow&&keep&&prior!=null){
+                            target=plan.restingEndpoint(e,up);
+                        }
                         if(prior!=null&&keep){
-                            to=plan.preparedAccessibilityEndpoint(e,up,noiseWindow,down,prior);
+                            to=plan.preparedAccessibilityEndpoint(e,target,noiseWindow,down,prior);
                         }else{
-                            to=noiseWindow?safety.point(plan,chart,e,up,viewport,screen,bounded,from,down)
+                            to=noiseWindow?safety.point(plan,chart,e,target,viewport,screen,bounded,from,down)
                                 :safety.point(plan,chart,e,up,viewport,screen,bounded);
                         }
                         checkConstructionBudget(constructionDeadline);
@@ -302,20 +368,26 @@ public final class ChartMultiTouchPlayer {
                         for (long sample = downWall + step; sample < upWall; sample += step) {
                             long t=timing.chartAt(sample);
                             checkConstructionBudget(constructionDeadline);
-                            Point p = noiseWindow?safety.point(plan,chart,e,t,viewport,screen,bounded,checkedPoint,checkedTime)
+                            Point p = noiseWindow?safety.point(plan,chart,e,t+(target-up),viewport,screen,bounded,checkedPoint,checkedTime)
                                 :safety.point(plan,chart,e,t,viewport,screen,bounded);
-                            TapMod.segment(chart,viewport,checkedPoint,p,checkedTime,t,constructionDeadline);checkedPoint=p;checkedTime=t;
+                            if(!plan.hasPreparedTrajectory())TapMod.segment(chart,viewport,checkedPoint,p,checkedTime,t,constructionDeadline);
+                            checkedPoint=p;checkedTime=t;
                             path.lineTo(p.getX(), p.getY());
                             pathPoints.add(p);
                         }
-                        TapMod.segment(chart,viewport,checkedPoint,to,checkedTime,up,constructionDeadline);
+                        // Prepared links were checked at import. The normalized
+                        // constant-arc path below is the one Android will use.
+                        if(!plan.hasPreparedTrajectory())TapMod.segment(chart,viewport,checkedPoint,to,checkedTime,up,constructionDeadline);
                         path.lineTo(to.getX(), to.getY());
                         pathPoints.add(to);submittedPaths.put(e,pathPoints);
                         batch.add(e,prior,path,Math.max(0,downWall-wall),Math.max(1,upWall-wall),keep,to.getX(),to.getY());
                     } catch(TapMod.NoSafePoint blocked) {
                         if(prior!=null||newHeads.contains(e))interruptions.record(e,now,prior==null?"build-head":"build-held",blocked.getMessage(),constructionDeadline);
                         if(prior!=null)batch.add(e,prior,GestureChannel.path(prior.x,prior.y,prior.x,prior.y),0,1,false,prior.x,prior.y);
-                        if(e.getEndMs()>end)blockedContacts.add(e);
+                        if(e.getEndMs()>end&&(prior==null||resumeAfterDown(plan,e,now))){
+                            blockedContacts.add(e);
+                            if(prior!=null)released.add(e);
+                        }
                     }
                 }
                 if(batch.isEmpty()){GestureChannel.sleep(4);continue;}
@@ -323,7 +395,7 @@ public final class ChartMultiTouchPlayer {
                 // Geometry may have used most of this batch's wall-clock window.
                 // Rebase changes its speed and a moving area may have advanced:
                 // check the exact submitted constant-arc-length path again.
-                if(TapMod.avoids(chart)&&BlockAreaSet.overlaps(chart,timing.chartAt(submitted)-TapMod.noiseLookBackMs(),timing.chartAt(submitted+batch.normalizedEndOffset()+CONTINUATION_RELEASE_MS)+TapMod.noiseLookAheadMs())){
+                if(TapMod.avoids(chart)&&BlockAreaSet.overlaps(chart,timing.chartAt(wall)-TapMod.noiseLookBackMs(),timing.chartAt(submitted+batch.normalizedEndOffset()+CONTINUATION_RELEASE_MS)+TapMod.noiseLookAheadMs())){
                     final long safetyWall=submitted,computeWall=wall,maxAge=Math.max(1,TapMod.noiseLookAheadMs()-4);
                     final ChartPlaybackClock.Slice safetyTiming=timing;
                     final long safetyDeadline=System.nanoTime()+8000000L;
@@ -333,6 +405,12 @@ public final class ChartMultiTouchPlayer {
                         // Never spend another search on already stale geometry
                         // while physical prior fingers are still held down.
                         boolean stale=safetyTiming.chartAt(safetyWall)-safetyTiming.chartAt(computeWall)>maxAge;
+                        long first=prior==null?safetyWall+downOffset:computeWall;
+                        long lastWall=safetyWall+upOffset+(keep?CONTINUATION_RELEASE_MS:0);
+                        if(!stale&&plan.certified(event,points,safetyTiming.chartAt(first),safetyTiming.chartAt(lastWall))){
+                            validationAt.put(event,safetyWall);
+                            return true;
+                        }
                         if(stale||System.nanoTime()>=safetyDeadline){
                             if(prior!=null||newHeads.contains(event))interruptions.record(event,safetyTiming.chartAt(safetyWall),
                                 prior==null?"submit-head":"submit-held",stale?"batch age":"deadline before check",safetyDeadline);
@@ -343,8 +421,6 @@ public final class ChartMultiTouchPlayer {
                             // A negative box query covers every spatial point at every
                             // guarded time, including Android's constant-arc interpolation,
                             // its rounded continuation, and the final stationary hold.
-                            long first=prior==null?safetyWall+downOffset:computeWall;
-                            long lastWall=safetyWall+upOffset+(keep?CONTINUATION_RELEASE_MS:0);
                             if(clearSubmittedBox(chart,viewport,points,safetyTiming.chartAt(first),safetyTiming.chartAt(lastWall))){
                                 checkConstructionBudget(safetyDeadline);
                                 return true;
@@ -382,7 +458,11 @@ public final class ChartMultiTouchPlayer {
                     }));
                     long checkedTime=timing.chartAt(checkedWall);
                     submissionRejected+=new java.util.HashSet<>(rejected).size();
-                    for(TouchEvent event:rejected)if(event.getEndMs()>checkedTime&&!blockedContacts.contains(event))blockedContacts.add(event);
+                    for(TouchEvent event:rejected)if(event.getEndMs()>checkedTime&&!blockedContacts.contains(event)
+                            &&(!active.containsKey(event)||resumeAfterDown(plan,event,checkedTime))){
+                        blockedContacts.add(event);
+                        if(active.containsKey(event))released.add(event);
+                    }
                     if(batch.isEmpty()){GestureChannel.sleep(1);continue;}
                     submitted=checkedWall;
                 }
@@ -396,6 +476,7 @@ public final class ChartMultiTouchPlayer {
                 active = batch.next;
                 try {
                     channel.send(batch);
+                    for(TouchEvent event:resume)if(!blockedContacts.contains(event))released.remove(event);
                 } catch (InterruptedException | RuntimeException failure) {
                     if (channel.cancelled) active.clear();
                     else if (!channel.accepted) active = previous;
@@ -416,6 +497,18 @@ public final class ChartMultiTouchPlayer {
         }
     }
 
+    private static boolean resumeAfterDown(GesturePlan plan,TouchEvent e,long now){
+        if(e.getEndMs()<=now)return false;
+        // A standalone blue note was already judged on DOWN. Reopening its
+        // body can consume the next blue note. Shared drags keep their route.
+        if(plan.hasFlickPath(e))return true;
+        int type=e.getNote().getType();
+        if(type==1&&!plan.isContinuous(e))return false;
+        // A last partial frame cannot supply a reliable new dwell. A spent
+        // hold tail is especially liable to steal the following tap.
+        return e.getEndMs()-now>=16;
+    }
+
     static int[] dimensions(android.content.Context context) {
         WindowManager wm = (WindowManager) context.getSystemService(android.content.Context.WINDOW_SERVICE);
         if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -429,6 +522,41 @@ public final class ChartMultiTouchPlayer {
         DisplayMetrics metrics = new DisplayMetrics();
         wm.getDefaultDisplay().getRealMetrics(metrics);
         return new int[]{metrics.widthPixels, metrics.heightPixels};
+    }
+
+    // The entire original contact, including the rounded Android pixel, was
+    // certified at import. A stationary arc can be sent as one stroke without
+    // a callback, a one-pixel continuation nudge or a second DOWN in the middle.
+    private static GestureBatch<TouchEvent> stationaryGroup(List<TouchEvent> events,int cursor,int capacity,
+            GesturePlan plan,ChartPlaybackClock.Slice timing,long wall){
+        if(!plan.hasPreparedTrajectory())return null;
+        GestureBatch<TouchEvent> batch=new GestureBatch<>();
+        long tail=0;
+        for(int i=cursor;i<events.size();i++){
+            TouchEvent e=events.get(i);
+            long first=e.getStartMs(),down=Math.max(wall,timing.wallAt(first));
+            if(i>cursor&&down>=tail)break;
+            long end=e.getEndMs(),up=timing.wallAt(end);
+            if(i-cursor>=capacity||up-wall>400||up-down<Math.min(16,end-first)||timing.chartAt(down)<first
+                    ||timing.chartAt(up)>end||plan.hasFlickPath(e))return null;
+            Point p;
+            try{p=plan.preparedPoint(e,first,null,first);}
+            catch(TapMod.NoSafePoint blocked){return null;}
+            if(!plan.stationary(e,p,first,end))return null;
+            batch.add(e,null,GestureChannel.path(p.getX(),p.getY(),p.getX(),p.getY()),down-wall,up-wall,false,p.getX(),p.getY());
+            tail=Math.max(tail,up);
+        }
+        if(batch.isEmpty())return null;
+        long ready=SystemClock.uptimeMillis();
+        batch.rebase(ready-wall);
+        // Android may move an UP when a different pointer starts on that
+        // tick. Check the normalized offsets against each certified interval.
+        if(!batch.rejectUnsafe((e,prior,down,up,keep)->
+                up-down>=Math.min(16,e.getEndMs()-e.getStartMs()) && timing.chartAt(ready+down)>=e.getStartMs()
+                && timing.chartAt(ready+down)-e.getStartMs()<=16
+                && timing.chartAt(ready+up)<=e.getEndMs()).isEmpty())return null;
+        if(SystemClock.uptimeMillis()-ready>Math.max(1,TapMod.noiseLookAheadMs()-4))return null;
+        return batch;
     }
 
     private static GestureBatch<TouchEvent> noiseTapChord(List<TouchEvent> heads,GesturePlan plan,Chart chart,Viewport view,

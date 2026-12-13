@@ -28,11 +28,22 @@ public final class PlannerVersionRegression {
         if(!Arrays.equals(a,b))throw new AssertionError("non-deterministic trajectory");
         if(ByteBuffer.wrap(a).getInt(4)!=5)throw new AssertionError("cache version");
         GesturePlan.decodePrepared(chart(),PROFILE,VIEW,BOUNDS,a,ID);
+        int start=10+ID.length()+2;
+        String policy="gesture-clearance-v9";
+        if(!new String(b,start,policy.length(),"US-ASCII").equals(policy))throw new AssertionError("wrong planner policy");
+        b[start+policy.length()-1]='8';
+        java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
+        sha.update(b,0,b.length-32);
+        System.arraycopy(sha.digest(),0,b,b.length-32,32);
+        try{
+            GesturePlan.decodePrepared(chart(),PROFILE,VIEW,BOUNDS,b,ID);
+            throw new AssertionError("accepted stale v8 policy with a valid checksum");
+        }catch(IOException expected){ }
         ByteBuffer.wrap(a).putInt(4,4);
         try{
             GesturePlan.decodePrepared(chart(),PROFILE,VIEW,BOUNDS,a,ID);
             throw new AssertionError("v4 accepted");
         }catch(IOException expected){ }
-        System.out.println("PASS deterministic v5 round trip and v4 rejection");
+        System.out.println("PASS deterministic v5 round trip, stale v8 policy and v4 rejection");
     }
 }

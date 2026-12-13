@@ -69,51 +69,64 @@ final class HoldOscillation {
         }
 
         boolean noisy = TapMod.avoids(chart);
-        Point down = null, previous = null;
-        boolean previousChanged = false, changed = false;
-        // Include the first unmodified point after the last lock to check its connection.
-        int limit = Math.min(x.length, locked.length() + 1);
-        for (int i = 0; i < limit; i++) {
+        boolean changed = false;
+        int down = 0;
+        for (int i = 0; i < locked.length(); ) {
             if ((i & 255) == 0) check(cancel);
-            if (!Float.isFinite(x[i])) {
-                down = previous = null;
-                previousChanged = false;
-                continue;
+            if (connected[i] == 0) down = i;
+            if (!locked.get(i)) { i++; continue; }
+            int end = i + 1;
+            while (end < x.length && connected[end] != 0 && locked.get(end)) {
+                if ((end & 255) == 0) check(cancel);
+                end++;
             }
-            Point source = new Point(x[i], y[i]);
-            if (previous == null || connected[i] == 0) down = source;
-            Point target = locked.get(i) ? down : source;
-            long at = (long) start + i;
-            boolean guarded = noisy && BlockAreaSet.overlaps(chart,
-                    at - 1 - TapMod.noiseLookBackMs(), at + TapMod.noiseLookAheadMs());
-            // The original point/segment already passed the device's noise checks.
-            // Release a blocked stationary anchor and re-anchor at the next safe DOWN.
-            if (target != source && guarded && !TapMod.clearAt(chart, view, target, at / 1000.0)) {
-                target = down = source;
-                connected[i] = 0;
+            // Treat a shake as one change. Do not overwrite the first part of
+            // a certified detour and discover a blocked anchor half way through.
+            Point anchor = new Point(x[down], y[down]);
+            boolean splitIn = connected[i] != 0
+                    && Math.hypot(x[i-1]-x[down], y[i-1]-y[down]) > amplitude/3;
+            boolean splitOut = end < x.length && connected[end] != 0
+                    && Math.hypot(x[end]-x[down], y[end]-y[down]) > amplitude/3;
+            if (!noisy || allowsLock(chart, view, x, y, connected, start, i, end,
+                    anchor, splitIn, splitOut, cancel)) {
+                // A transition must not produce an instantaneous swipe.
+                if (splitIn) connected[i] = 0;
+                if (splitOut) connected[end] = 0;
+                java.util.Arrays.fill(x, i, end, anchor.getX());
+                java.util.Arrays.fill(y, i, end, anchor.getY());
                 changed = true;
             }
-            boolean moved = target.getX() != source.getX() || target.getY() != source.getY();
-            if (connected[i] != 0 && previous != null && (moved || previousChanged)) {
-                // A lock boundary must not generate an instantaneous swipe to/from the anchor.
-                boolean split = Math.hypot(target.getX() - previous.getX(), target.getY() - previous.getY()) > amplitude / 3;
-                if (!split && guarded) {
-                    try { TapMod.segment(chart, view, previous, target, at - 1, at); }
-                    catch (TapMod.NoSafePoint blocked) { split = true; }
-                }
-                if (split) {
-                    connected[i] = 0;
-                    down = target;
-                    changed = true;
-                }
-            }
-            x[i] = target.getX();
-            y[i] = target.getY();
-            changed |= moved;
-            previousChanged = moved;
-            previous = target;
+            i = end;
         }
         return changed;
+    }
+
+    private static boolean allowsLock(Chart chart, Viewport view, float[] x, float[] y,
+            byte[] connected, int start, int from, int end, Point anchor,
+            boolean splitIn, boolean splitOut, AtomicBoolean cancel) {
+        int back = TapMod.noiseLookBackMs(), ahead = TapMod.noiseLookAheadMs();
+        if (!BlockAreaSet.overlaps(chart, (long)start+from-1-back, (long)start+end+ahead)) return true;
+        if (splitIn || splitOut) return false;
+        try {
+            for (int k = from; k < end; k++) {
+                if ((k & 255) == 0) check(cancel);
+                long at = (long)start+k;
+                if (!BlockAreaSet.overlaps(chart, at-1-back, at+1+ahead)) continue;
+                double seconds = at/1000.0;
+                if (BlockAreaSet.nearNoise(chart, view, anchor, seconds)
+                        || BlockAreaSet.largeCoverage(chart, view, seconds)
+                        || !TapMod.clearAt(chart, view, anchor, seconds)) return false;
+                if (connected[k] != 0) {
+                    Point before = k == from ? new Point(x[k-1], y[k-1]) : anchor;
+                    TapMod.segment(chart, view, before, anchor, at-1, at);
+                }
+                if (k+1 == end && end < x.length && connected[end] != 0)
+                    TapMod.segment(chart, view, anchor, new Point(x[end], y[end]), at, at+1);
+            }
+            return true;
+        } catch (TapMod.NoSafePoint blocked) {
+            return false;
+        }
     }
 
     private static void markRun(float[] x, float[] y, int from, int end, float amplitude,

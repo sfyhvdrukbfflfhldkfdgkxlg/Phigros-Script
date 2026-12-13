@@ -30,6 +30,9 @@ ECJ = ROOT / "tools/ecj.jar"
 # New section-2 planner regressions, then retained r20/r14 planner checks that
 # run purely on synthetic or bundled inputs.
 PLANNER_TESTS = [
+    ("patch/tests/planner/DispatchClearanceRegression.java", "io.github.phiscript.input.DispatchClearanceRegression"),
+    ("patch/tests/planner/CloudTrackUpdateRegression.java", "io.github.phiscript.input.CloudTrackUpdateRegression"),
+    ("patch/tests/planner/GesturePriorityRegression.java", "io.github.phiscript.input.GesturePriorityRegression"),
     ("patch/tests/planner/YellowGapRegression.java", "io.github.phiscript.input.YellowGapRegression"),
     ("patch/tests/planner/GesturePlannerV2Regression.java", "io.github.phiscript.input.GesturePlannerV2Regression"),
     ("patch/tests/planner/PlannerVersionRegression.java", "io.github.phiscript.input.PlannerVersionRegression"),
@@ -38,6 +41,7 @@ REPLAY_TESTS = [
     ("patch/tests/planner/PortableHandoffRegression.java", "io.github.phiscript.input.PortableHandoffRegression"),
 ]
 RETAINED_TESTS = [
+    ("patch/tests/r19/SubmissionSafetyRegression.java", "io.github.phiscript.input.SubmissionSafetyRegression"),
     ("patch/tests/r20/PhiraContactRegression.java", "io.github.phiscript.input.PhiraContactRegression"),
     ("patch/tests/r20/PhiraHoldAndFlickRegression.java", "io.github.phiscript.input.PhiraHoldAndFlickRegression"),
     ("patch/tests/r20/PhiraFlickRearmRegression.java", "io.github.phiscript.input.PhiraFlickRearmRegression"),

@@ -1,4 +1,10 @@
-# Phigros Script APK patch · data1.1.3
+# Phigros Script APK patch · 1.0.6-rc1
+
+本地候选版为 1.0.6-rc1（11014）。继续使用 1.0.5 的 v5 谱库，导入时验证原始轨迹并应用 APK 随附的 v9 更新。跨噪域时优先检查整段移动路径，遇到连续黄键先检查附近的蓝键和长条头。设备缓存包含无障碍续接所用的落点和短暂停顿。构建、导入、模拟和逐音符复查见 [Touch Lab 使用说明](tools/touch_lab/README.md)。模拟成绩仅用于定位触点问题。
+
+The local 1.0.6-rc1 candidate (11014) applies verified v9 track updates to the existing v5 library at import. It prioritizes moving masks over shake suppression and keeps drag approaches clear of tap and hold heads. The device cache stores continuation endpoints and pauses for flick rearming. See the [Touch Lab guide](tools/touch_lab/README.md) for the build, offline input simulation and per-note diagnostics. Simulation results do not certify in-game scores.
+
+## 已发布版本 / Published releases
 
 当前稳定版使用 [1.0.5 的构建与验证流程](../../1.0.5/README.md)。最新版入口为 `build_release.py` 和 `tests/run_release.py`。云端谱库编译器在 `tools/build_cloud_plans.py`。下方的早期构建和界面说明保留供旧版本参考。
 

@@ -2,6 +2,8 @@
 package android.accessibilityservice;
 import android.os.*;import java.util.*;
 public class AccessibilityService extends android.content.Context {
+ public int displayWidth=1000,displayHeight=600;
+ public int callbackMs=2;
  public java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=new java.util.ArrayList<>();
  public android.view.accessibility.AccessibilityNodeInfo activeRoot;
  public java.util.List<android.view.accessibility.AccessibilityWindowInfo> getWindows(){return windows;}
@@ -39,13 +41,13 @@ public class AccessibilityService extends android.content.Context {
    else{root=s.getId();downs.add(new long[]{root,base+s.start,Float.floatToIntBits(s.path.firstX),Float.floatToIntBits(s.path.firstY)});changes.add(new long[]{s.start,1});}
    if(!s.keep){ups.add(new long[]{root,base+s.start+s.duration});changes.add(new long[]{s.start+s.duration,-1});}
    else next.put(s.getId(),root);
-   if(s.path.firstX<0||s.path.firstX>=1000||s.path.lastX<0||s.path.lastX>=1000||s.path.firstY<0||s.path.firstY>=600||s.path.lastY<0||s.path.lastY>=600)throw new AssertionError("offscreen stroke");
+   for(float[] p:s.path.points)if(!(p[0]>=0&&p[0]<displayWidth&&p[1]>=0&&p[1]<displayHeight))throw new AssertionError("offscreen stroke");
    duration=Math.max(duration,s.start+s.duration);
   }
   if(!continued.equals(roots.keySet()))throw new AssertionError("an existing hold was omitted");
   changes.sort((a,b)->a[0]!=b[0]?Long.compare(a[0],b[0]):Long.compare(a[1],b[1]));
   for(long[] c:changes){fingers+=c[1];peak=Math.max(peak,fingers);if(fingers>10||fingers<0)throw new AssertionError("physical finger limit: "+fingers);}
-  roots.clear();roots.putAll(next);SystemClock.now+=duration+2;
+  roots.clear();roots.putAll(next);SystemClock.now+=duration+callbackMs;
   if(after!=null)after.accept(g);cb.onCompleted(g);return true;
  }
  public static class GestureResultCallback {public void onCompleted(GestureDescription g){}public void onCancelled(GestureDescription g){}}

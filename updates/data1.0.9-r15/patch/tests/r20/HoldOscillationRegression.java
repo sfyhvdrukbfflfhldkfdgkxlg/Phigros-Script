@@ -75,14 +75,20 @@ public final class HoldOscillationRegression {
         BlockAreaSet.capture(new JSONObject().put("blockAreaList",new JSONArray().put(area)));
         BlockAreaSet.bind(blocked);
         Samples guarded=new Samples();
+        float[] detour=guarded.y.clone();
         guarded.apply(blocked,hold,false,true);
-        boolean released=false;
         for(int i=1;i<N;i++) {
-            if(guarded.link[i]==0) released=true;
+            ok(guarded.link[i]!=0,"A lock broke an already safe detour");
             Point q=new Point(guarded.x[i],guarded.y[i]);
             ok(TapMod.clearAt(blocked,VIEW,q,(START+6+i)/1000.0),"Frozen point violated a moving noise window");
+            if(i>=224&&i<254)ok(guarded.y[i]==detour[i],"Lock replaced a certified noise detour");
         }
-        ok(released,"Did not break the hold when its anchor became obstructed");
+        Chart remote=chart(hold,true);
+        area.put("bottomLeftPercentage",xy(.80,.70)).put("topRightPercentage",xy(.86,.76));
+        BlockAreaSet.capture(new JSONObject().put("blockAreaList",new JSONArray().put(area)));
+        BlockAreaSet.bind(remote);
+        Samples far=new Samples();
+        ok(far.apply(remote,hold,false,true) && far.y[250]==far.y[0],"Unrelated noise defeated a safe lock");
         System.out.println("PASS sustained vertical HOLD lock: local and cloud, preserved DOWN, flick/drag, ordinary movement, contact breaks and noise clearance");
     }
 }

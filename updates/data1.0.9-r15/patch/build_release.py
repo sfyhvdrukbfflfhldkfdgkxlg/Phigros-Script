@@ -1,22 +1,35 @@
 """Build the current release from R15 and verify every portable chart before signing."""
 import argparse
+import gzip
 import hashlib
 import io
 import json
+import struct
 from pathlib import Path
 from zipfile import ZIP_STORED, ZipFile
 
-from tools.build_cloud_plans import DEFAULT_BASE, POLICY, TRAJECTORY_VERSION, inspect_member
+from tools.build_cloud_plans import V5_BASE, V5_POLICY, TRAJECTORY_VERSION, compiler_identity, read_member
 
 INDEX = "phigros-cloud-plans-v1.json"
 RECEIPT = "phigros-cloud-release-v1.json"
-RELEASE = "1.0.5"
-VERSION_CODE = 11013
+RELEASE = "1.0.6-rc1"
+VERSION_CODE = 11014
+V5_INDEX = "426ec5ef3512281059aeb6ff7eba4e1f610f5d70ea4d7069f55a3867334ce39d"
 PACK = f"Phigros_Touch_Plans_4.1.0.1_v{TRAJECTORY_VERSION}.zip"
 
 
-def library_assets(folder, catalog_path):
-    """Verify the actual downloadable ZIP and return the three small APK assets."""
+def touch_update(original, replacement):
+    """Encode the precomputed PTG replacement for CloudTrackUpdate's sequential reader."""
+    data = int.from_bytes(original[:len(replacement)], "little") ^ int.from_bytes(replacement, "little")
+    header = struct.pack(">4sII", b"PTD1", len(original), len(replacement))
+    return gzip.compress(header + data.to_bytes(len(replacement), "little"), compresslevel=6, mtime=0)
+
+
+def library_assets(folder, catalog_path, work, base):
+    """Preserve published byte ranges and include one precomputed upgrade per source."""
+    if not work or json.loads((work / "compiler-identity.json").read_bytes()) != compiler_identity(base, True):
+        raise ValueError("Replacement plans were not compiled from this checkout and baseline")
+    assets = {}
     folder = Path(folder)
     catalog_data = catalog_path.read_bytes()
     index_data = (folder / INDEX).read_bytes()
@@ -25,13 +38,14 @@ def library_assets(folder, catalog_path):
     index = json.loads(index_data)
     receipt = json.loads(receipt_data)
     for meta in (index, receipt):
-        if (meta.get("trajectoryVersion") != TRAJECTORY_VERSION or meta.get("planner") != POLICY
+        if (meta.get("trajectoryVersion") != TRAJECTORY_VERSION or meta.get("planner") != V5_POLICY
                 or meta.get("chartCommit") != catalog["chartCommit"]
                 or meta.get("chartVersion") != catalog["version"]):
             raise ValueError("Incompatible catalog or trajectory revision")
     if index.get("version") != 1 or not index.get("shards"):
         raise ValueError("Invalid cloud index")
-    if receipt["indexBytes"] != len(index_data) or hashlib.sha256(index_data).hexdigest() != receipt["indexSha256"]:
+    if (receipt["indexBytes"] != len(index_data)
+            or not hashlib.sha256(index_data).hexdigest() == receipt["indexSha256"] == V5_INDEX):
         raise ValueError("Index differs from release metadata")
     if receipt["packName"] != PACK:
         raise ValueError("Unexpected portable package filename")
@@ -62,8 +76,7 @@ def library_assets(folder, catalog_path):
                 raise ValueError("ZIP does not support deterministic public ranges")
             position += 30 + len(info.filename.encode("ascii")) + info.file_size
         for name, shard, members in zip(names, index["shards"], by_shard):
-            if (shard["github"] != DEFAULT_BASE + name or not shard.get("drive")
-                    or not DEFAULT_BASE.endswith(f"/{RELEASE}/")):
+            if shard["github"] != V5_BASE + name or not shard.get("drive"):
                 raise ValueError(f"Missing or mismatched mirror for {name}")
             data = package.read(name)
             if len(data) != shard["bytes"] or hashlib.sha256(data).hexdigest() != shard["sha256"]:
@@ -76,13 +89,21 @@ def library_assets(folder, catalog_path):
                 compressed = data[offset:offset+length]
                 if hashlib.sha256(compressed).hexdigest() != member["sha256"]:
                     raise ValueError(f"Damaged member {key}")
-                if inspect_member(io.BytesIO(compressed)) != (member["fingerprint"], member["bytes"]):
+                fingerprint, timeline, original = read_member(io.BytesIO(compressed), V5_POLICY)
+                if fingerprint != member["fingerprint"] or 114 + len(timeline) + len(original) != member["bytes"]:
                     raise ValueError(f"Stale touch plan {key}")
+                updated, new_timeline, replacement = read_member(work / "members" / f"{key}.ptg.gz")
+                if updated != fingerprint or new_timeline != timeline:
+                    raise ValueError(f"Replacement changes the source or timeline for {key}")
+                assets[f"assets/touch-v9/{fingerprint}.gz"] = touch_update(original, replacement)
                 cursor += length
             if cursor != len(data):
                 raise ValueError(f"Unindexed bytes in {name}")
-    return {"assets/" + INDEX: index_data, "assets/" + RECEIPT: receipt_data,
-            "assets/" + catalog_path.name: catalog_data}
+    if len(assets) != len(entries):
+        raise ValueError("Duplicate source fingerprints")
+    assets.update({"assets/" + INDEX: index_data, "assets/" + RECEIPT: receipt_data,
+                   "assets/" + catalog_path.name: catalog_data})
+    return assets
 
 
 if __name__ == "__main__":
@@ -92,7 +113,8 @@ if __name__ == "__main__":
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--cert", type=Path, required=True)
     parser.add_argument("--cloud-dir", type=Path, required=True)
+    parser.add_argument("--plan-work", type=Path, required=True, help="output of build_cloud_plans.py --members-only")
     parser.add_argument("--output", type=Path, default=ROOT / f"deliverables/PhigrosScript_{RELEASE}.apk")
     args = parser.parse_args()
     build(args.base.resolve(), args.key.resolve(), args.cert.resolve(), args.output.resolve(),
-          release=RELEASE, code=VERSION_CODE, cloud_dir=args.cloud_dir.resolve())
+          release=RELEASE, code=VERSION_CODE, cloud_dir=args.cloud_dir.resolve(), plan_work=args.plan_work.resolve())

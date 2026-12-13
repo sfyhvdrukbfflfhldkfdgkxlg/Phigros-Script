@@ -29,6 +29,12 @@ public final class GesturePlan {
     boolean stationaryTap(TouchEvent event,Point point,long from,long to){
         return precomputed!=null&&precomputed.stationaryTap(event,point,from,to);
     }
+    boolean stationary(TouchEvent event,Point point,long from,long to){
+        return precomputed!=null&&precomputed.stationary(event,point,from,to);
+    }
+    boolean certified(TouchEvent event,List<Point> path,long from,long to){
+        return precomputed!=null&&precomputed.certified(event,path,from,to);
+    }
     public int preparedSampleCount(){return precomputed==null?0:precomputed.sampleCount();}
     public static void discardPrepared(Chart chart){synchronized(CACHE){CACHE.remove(chart);}}
     public static void clearPrepared(){synchronized(CACHE){CACHE.clear();}}
@@ -141,6 +147,12 @@ public final class GesturePlan {
         if(lo==path.legs.size())return end;
         UnifiedGesturePlanner.Leg leg=path.legs.get(lo);
         return Math.min(end,leg.from>now&&leg.from>event.getStartMs()?leg.from:leg.to);
+    }
+    long restingEndpoint(TouchEvent e,long up){
+        return precomputed==null?up:precomputed.restingEndpoint(e,up);
+    }
+    long motionBoundary(TouchEvent event,GestureChannel.Live live,long now,long end){
+        return precomputed==null?end:precomputed.motionBoundary(event,live.x,live.y,now,end);
     }
     public boolean isContinuous(TouchEvent event){
         if(precomputed!=null)return precomputed.continuous(event);

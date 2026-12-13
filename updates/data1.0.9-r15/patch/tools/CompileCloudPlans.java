@@ -15,8 +15,8 @@ import java.util.zip.*;
 
 /** Host tool compiled against the same release classes as the Android playback reader. */
 public final class CompileCloudPlans {
-    private static final Viewport VIEW = new Viewport(0, 0, 1920, 1080);
-    private static final TouchBounds BOUNDS = new TouchBounds(0, 0, 1919, 1079);
+    private static final Viewport VIEW = PreparedChartStore.CLOUD_VIEW;
+    private static final TouchBounds BOUNDS = PreparedChartStore.CLOUD_BOUNDS;
     private static final GestureProfile PROFILE = GestureProfile.read(null);
     private static final String SIGNATURE = PreparedChartStore.PORTABLE_SETTINGS;
 

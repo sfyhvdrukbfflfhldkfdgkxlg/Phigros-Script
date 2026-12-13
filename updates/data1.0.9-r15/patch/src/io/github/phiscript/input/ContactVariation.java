@@ -7,6 +7,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Sampled at import. A chord shares one delay; each finger has its own vertical translation. */
 final class ContactVariation {
+    static final int MAX_DELAY_MS=20;
+    static final int MAX_DRIFT_PERMILLE=12;
     static final ContactVariation OFF=new ContactVariation(0,0);
     final int maxDelay;
     final float maxDrift;
@@ -73,6 +75,11 @@ final class ContactVariation {
             Point point=new Point(x[i],y[i]+dy);
             if(BlockAreaSet.overlaps(chart,time-1-back,time+ahead)){
                 if(!TapMod.clearAt(chart,view,point,time/1000.0))return false;
+                // Preserve the interior chosen for a detour even if the drift
+                // still misses the smaller hard footprint of the noise area.
+                if(BlockAreaSet.nearNoise(chart,view,point,time/1000.0)
+                        && !BlockAreaSet.nearNoise(chart,view,new Point(x[i],y[i]),(start+(long)i)/1000.0))
+                    return false;
                 if(connected[i]!=0&&previous!=null){
                     try{TapMod.segment(chart,view,previous,point,time-1,time);}
                     catch(TapMod.NoSafePoint blocked){return false;}

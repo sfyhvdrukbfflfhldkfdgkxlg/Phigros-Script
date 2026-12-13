@@ -22,6 +22,7 @@ public final class BlockAreaSet {
     private final BlockArea[] normal;
     private final BlockArea[] subtract;
     private final ActiveIndex normalIndex,subtractIndex;
+    private final boolean cacheWindows;
     private final double[] changeTimes;
     private final java.util.concurrent.atomic.AtomicReferenceArray<WindowBounds> windows =
             new java.util.concurrent.atomic.AtomicReferenceArray<>(8);
@@ -42,6 +43,7 @@ public final class BlockAreaSet {
         this.normal = blockAreaArr;
         this.subtract = blockAreaArr2;
         this.normalIndex=new ActiveIndex(blockAreaArr);this.subtractIndex=new ActiveIndex(blockAreaArr2);
+        cacheWindows=boundedWindows(blockAreaArr,blockAreaArr2);
         ArrayList<Double> times=new ArrayList<>();
         for(BlockArea[] group:new BlockArea[][]{normal,subtract})for(BlockArea area:group){
             if(area.appear>=area.disappear)continue;
@@ -53,6 +55,27 @@ public final class BlockAreaSet {
         double[] unique=new double[times.size()];int size=0;
         for(double time:times)if(size==0 || time!=unique[size-1])unique[size++]=time;
         changeTimes=Arrays.copyOf(unique,size);
+    }
+
+    // The fast path stores geometry only for a 1/16-second bucket. Count the
+    // maximum overlap of those expanded intervals, including both endpoints,
+    // instead of disabling it for an entire chart with many short-lived areas.
+    private static boolean boundedWindows(BlockArea[] normal,BlockArea[] subtract){
+        int count=normal.length+subtract.length;
+        if(count<=2048)return true;
+        double[] starts=new double[count],ends=new double[count];
+        int n=0;
+        for(BlockArea[] group:new BlockArea[][]{normal,subtract})for(BlockArea area:group){
+            if(area.appear>=area.disappear)continue;
+            starts[n]=Math.nextDown(area.appear-1.0/16);
+            ends[n++]=area.disappear;
+        }
+        Arrays.sort(starts,0,n);Arrays.sort(ends,0,n);
+        for(int i=0,removed=0;i<n;i++){
+            while(removed<i && ends[removed]<starts[i])removed++;
+            if(i+1-removed>2048)return false;
+        }
+        return true;
     }
 
     /** Sample both sides of a chart event, including extremely short enabled intervals. */
@@ -339,6 +362,11 @@ public final class BlockAreaSet {
     }
 
     private boolean covered(double x,double y,double t,double aspect){
+        if(cacheWindows){
+            Frame current=frame(t,aspect);
+            int inverted=current.inversions(x,y,0);
+            return current.positive(x,y,0) ^ (singleInvert?inverted==1:(inverted&1)!=0);
+        }
         int inverted=subtractIndex.count(x,y,t,aspect,0);
         return normalIndex.covers(x,y,t,aspect,0) ^ (singleInvert?inverted==1:(inverted&1)!=0);
     }
@@ -406,17 +434,30 @@ public final class BlockAreaSet {
             for(int i=0;i<positives;i++)if(areas[i].contains(poses[i],x,y,aspect,r))return true;
             return false;
         }
+        // The high 16 bits count certain inversions, the low bits possible
+        // inversions. An eroded rectangle is always a subset of the expanded one.
         int inversions(double x,double y,double r){
-            int n=0;
-            for(int i=positives;i<areas.length;i++)if(areas[i].contains(poses[i],x,y,aspect,r))n++;
-            return n;
+            int counts=0;
+            for(int i=positives;i<areas.length;i++){
+                BlockArea area=areas[i];
+                if(area.contains(poses[i],x,y,aspect,r)){
+                    counts++;
+                    if(r>0&&area.contains(poses[i],x,y,aspect,-r))counts+=1<<16;
+                }
+            }
+            return counts;
         }
     }
     private Frame frame(double time,double aspect){
         long bits=Double.doubleToLongBits(time)*0x9e3779b97f4a7c15L;
-        int slot=(int)((bits^(bits>>>32))&63);
+        // A second slot keeps adjacent clock-guard samples from evicting each
+        // other on hash collisions. The frame never rounds the timestamp.
+        int slot=(int)((bits^(bits>>>32))&31);
         Frame frame=frames.get(slot);
         if(frame==null || frame.time!=time || frame.aspect!=aspect){
+            Frame backup=frames.get(slot+32);
+            if(backup!=null&&backup.time==time&&backup.aspect==aspect)return backup;
+            frames.set(slot+32,frame);
             frame=new Frame(this,time,aspect);
             frames.set(slot,frame);
         }
@@ -427,10 +468,11 @@ public final class BlockAreaSet {
      * Expanding a subtractive rectangle unconditionally would enlarge safe holes. */
     private boolean touchCovered(double x,double y,double t,double aspect,double radius){
         // Bound per-chart retention even on adversarial, highly overlapping charts.
-        Frame frame=normal.length+subtract.length<=512?frame(t,aspect):null;
-        int possible=frame!=null?frame.inversions(x,y,radius):subtractIndex.count(x,y,t,aspect,radius);
+        Frame frame=cacheWindows?frame(t,aspect):null;
+        int counts=frame!=null?frame.inversions(x,y,radius):0;
+        int possible=frame!=null?counts&65535:subtractIndex.count(x,y,t,aspect,radius);
         if(possible==0)return positive(frame,x,y,t,aspect,radius);
-        int certain=frame!=null?frame.inversions(x,y,-radius):subtractIndex.count(x,y,t,aspect,-radius);
+        int certain=frame!=null?counts>>>16:subtractIndex.count(x,y,t,aspect,-radius);
         boolean mayInvert=singleInvert ? certain<=1 && possible>=1 : possible!=certain || (certain&1)!=0;
         boolean mayKeep=singleInvert ? certain!=1 || possible!=1 : possible!=certain || (certain&1)==0;
         boolean unsafe=(mayKeep && positive(frame,x,y,t,aspect,radius))
@@ -502,14 +544,14 @@ public final class BlockAreaSet {
         if (set == null || set == EMPTY) return false;
         double lo = Math.nextDown(from + chart.getOffsetSeconds()), hi = Math.nextUp(to + chart.getOffsetSeconds());
         double width = view.getWidth(), height = view.getHeight(), aspect = width / height;
-        // Longer intervals and very large charts use the regular indexed sweep.
+        // Longer intervals and crowded windows use the regular indexed sweep.
         if (!(width > 0 && height > 0 && aspect>=1.0/32 && aspect<=32 && lo <= hi && hi - lo <= .125
                 && Math.abs(lo) < Integer.MAX_VALUE && Math.abs(hi) < Integer.MAX_VALUE
                 && Math.abs(view.getLeft()) <= 32768 && Math.abs(view.getTop()) <= 32768
                 && width <= 32768 && height <= 32768
                 && Math.abs(a.getX()) <= 65536 && Math.abs(a.getY()) <= 65536
                 && Math.abs(b.getX()) <= 65536 && Math.abs(b.getY()) <= 65536)
-                || set.normal.length + set.subtract.length > 2048) return true;
+                || !set.cacheWindows) return true;
         double x0 = (Math.min(a.getX(), b.getX()) - (double)view.getLeft() - 1) / width;
         double x1 = (Math.max(a.getX(), b.getX()) - (double)view.getLeft() + 1) / width;
         double y0 = 1 - (Math.max(a.getY(), b.getY()) - (double)view.getTop() + 1) / height;
@@ -593,8 +635,9 @@ public final class BlockAreaSet {
             boolean possiblePositive=false,certainPositive=false;
             int possibleInvert=0,certainInvert=0;
             double px=(x0+x1)*.5*aspect,py=(y0+y1)*.5,hx=(x1-x0)*.5*aspect,hy=(y1-y0)*.5;
+            double radius=Math.sqrt(hx*hx+hy*hy);
             for(PoseEnvelope area:areas){
-                int state=area.containment(px,py,hx,hy);
+                int state=area.containment(px,py,hx,hy,radius);
                 if(area.subtract){if(state>0)possibleInvert++;if(state==2)certainInvert++;}
                 else{possiblePositive|=state>0;certainPositive|=state==2;}
             }
@@ -605,12 +648,15 @@ public final class BlockAreaSet {
     }
     private static final class PoseEnvelope {
         final boolean subtract,alwaysActive;
-        boolean known;
+        boolean known,empty;
         double x,y,cos,sin,angleChange,centerTravel,minWidth,maxWidth,minHeight,maxHeight;
         PoseEnvelope(BlockArea area,double aspect,double from,double to){
             subtract=area.isSubtract;alwaysActive=area.appear<=from && area.disappear>to;
             if(!area.proofInputsBounded)return;
-            double a=Math.max(from,area.appear),b=Math.min(to,area.disappear);
+            // The end is exclusive. A transform at disappearance belongs to
+            // neither this window's active part nor the shape's old pose.
+            double a=Math.max(from,area.appear),b=Math.min(to,Math.nextDown(area.disappear));
+            if(a>b){empty=true;return;}
             int m=BlockArea.last(area.move.time,a),r=BlockArea.last(area.rotate.time,a),s=BlockArea.last(area.scale.time,a);
             if(m!=BlockArea.last(area.move.time,b)||r!=BlockArea.last(area.rotate.time,b)||s!=BlockArea.last(area.scale.time,b))return;
             BlockArea.Geometry pose=area.geometry(a,aspect);
@@ -620,12 +666,18 @@ public final class BlockAreaSet {
             centerTravel=Math.hypot((mx-area.move.valueAt(m,b,true))*aspect,my-area.move.valueAt(m,b,false));
             double sx=area.scale.valueAt(s,a,true),sy=area.scale.valueAt(s,a,false);
             double ex=area.scale.valueAt(s,b,true),ey=area.scale.valueAt(s,b,false);
-            if(sx*ex<=0 || sy*ey<=0)return;
-            minWidth=Math.min(Math.abs(sx),Math.abs(ex))*(area.maxX-area.minX)*aspect*.5;
+            // On a single monotone scale segment, a collapsed axis is empty
+            // throughout if both endpoints are below the geometry threshold.
+            // A crossing can still be bounded on the outside, but never used
+            // as a guaranteed interior (important for subtractive holes).
+            if(Math.max(Math.abs(sx),Math.abs(ex))<.999e-6 ||
+                    Math.max(Math.abs(sy),Math.abs(ey))<.999e-6){empty=true;return;}
+            boolean collapses=sx*ex<=0 || sy*ey<=0 ||
+                    Math.min(Math.min(Math.abs(sx),Math.abs(ex)),Math.min(Math.abs(sy),Math.abs(ey)))<1.001e-6;
+            minWidth=collapses?0:Math.min(Math.abs(sx),Math.abs(ex))*(area.maxX-area.minX)*aspect*.5;
             maxWidth=Math.max(Math.abs(sx),Math.abs(ex))*(area.maxX-area.minX)*aspect*.5;
-            minHeight=Math.min(Math.abs(sy),Math.abs(ey))*(area.maxY-area.minY)*.5;
+            minHeight=collapses?0:Math.min(Math.abs(sy),Math.abs(ey))*(area.maxY-area.minY)*.5;
             maxHeight=Math.max(Math.abs(sy),Math.abs(ey))*(area.maxY-area.minY)*.5;
-            if(Math.min(Math.min(Math.abs(sx),Math.abs(ex)),Math.min(Math.abs(sy),Math.abs(ey)))<1e-6)return;
             if(s>=0 && s+1<area.scale.time.length){
                 double dx=(area.scaledCenterX[s]-area.scaleAnchor.x[s])*
                         (BlockArea.ratio(sx,area.scale.x[s])-BlockArea.ratio(ex,area.scale.x[s]))*aspect;
@@ -645,12 +697,15 @@ public final class BlockAreaSet {
             centerTravel+=1e-7*(1+extent+Math.max(Math.abs(sx),Math.abs(ex))*aspect+Math.max(Math.abs(sy),Math.abs(ey)));
             known=Double.isFinite(centerTravel) && Double.isFinite(extent) && extent<1e6;
         }
-        int containment(double px,double py,double halfX,double halfY){
+        int containment(double px,double py,double halfX,double halfY,double halfRadius){
+            if(empty)return 0;
             if(!known)return 1;
             double dx=px-x,dy=py-y;
             double localX=Math.abs(dx*cos+dy*sin),localY=Math.abs(dy*cos-dx*sin);
             double margin=TOUCH_RADIUS+centerTravel;
-            if(angleChange!=0)margin+=angleChange*(Math.hypot(dx,dy)+Math.hypot(halfX,halfY));
+            // Known envelope inputs are finite and bounded. Round the bound
+            // outwards to keep the fast rejection conservative.
+            if(angleChange!=0)margin+=angleChange*(Math.sqrt(dx*dx+dy*dy)+halfRadius+1e-9);
             double deltaX=margin+Math.abs(cos)*halfX+Math.abs(sin)*halfY;
             double deltaY=margin+Math.abs(sin)*halfX+Math.abs(cos)*halfY;
             if(localX-deltaX>maxWidth || localY-deltaY>maxHeight)return 0;

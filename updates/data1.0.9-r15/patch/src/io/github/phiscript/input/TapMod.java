@@ -26,6 +26,8 @@ public final class TapMod {
     /** Current session's timing uncertainty, in chart milliseconds. */
     public static int noiseLookBackMs(){return guard.backMs;}
     public static int noiseLookAheadMs(){return guard.aheadMs;}
+    static boolean noiseAvoidanceEnabled(){return noiseAvoid;}
+    static double escapePixels(Viewport view){return view.getHeight()*escape/1000.0;}
     private static final long SEARCH_BUDGET_MS=8;
     private static final ThreadLocal<Boolean> runtimeSearch=new ThreadLocal<>();
     private static final java.util.concurrent.atomic.AtomicLong searchTimeouts=new java.util.concurrent.atomic.AtomicLong();
@@ -52,8 +54,8 @@ public final class TapMod {
             noiseAvoid=bool(raw(prefs,file,"tap_noise_avoid","true"));
             vertical=value(raw(prefs,file,"tap_vertical_permille","35"),35,0,200);
             jitter=value(raw(prefs,file,"tap_jitter_permille","6"),6,0,20);
-            delay=Math.round(value(raw(prefs,file,"tap_random_delay_ms","6"),6,0,20));
-            drift=value(raw(prefs,file,"tap_screen_drift_permille","3"),3,0,12);
+            delay=Math.round(value(raw(prefs,file,"tap_random_delay_ms","6"),6,0,ContactVariation.MAX_DELAY_MS));
+            drift=value(raw(prefs,file,"tap_screen_drift_permille","3"),3,0,ContactVariation.MAX_DRIFT_PERMILLE);
             escape=value(raw(prefs,file,"tap_noise_escape_permille","2000"),2000,0,2000);
             String setting=raw(prefs,file,"tap_noise_clock_guard_ms","0");
             clock="16".equals(setting)?16:"24".equals(setting)?24:0;
@@ -86,7 +88,7 @@ public final class TapMod {
                 +"|"+(noiseAvoid?guard.backMs:0)+"|"+(noiseAvoid?guard.aheadMs:0)
                 +"|"+preparationEdgeGuard()+"|"+preparationInwardFlick();
     }
-    public static String preparationSignature(){return baseSignature()+"|"+variation.maxDelay+"|"+Float.toHexString(variation.maxDrift)+"|device1";}
+    public static String preparationSignature(){return baseSignature()+"|"+variation.maxDelay+"|"+Float.toHexString(variation.maxDrift)+"|device2";}
     /** The distributed tracks already contain the base offset and note routing.
      * Timing guards and the final delay/drift are applied when installing each legacy track. */
     static boolean supportsCloudRouting(){
@@ -384,8 +386,19 @@ public final class TapMod {
                 if(!clearAt(c,v,q,(from+(to-from)*f)/1000.0,timing,deadline))throw new NoSafePoint(tr("连续手势穿过噪域"));
             }
         }
-        int count=(int)Math.min(16384,Math.max(1,Math.max(Math.ceil(Math.hypot(b.getX()-a.getX(),b.getY()-a.getY())/2),Math.ceil(Math.abs(to-from)/2.0))));
-        for(int i=0;i<=count;i++){double f=i/(double)count;Point p=new Point((float)(a.getX()+(b.getX()-a.getX())*f),(float)(a.getY()+(b.getY()-a.getY())*f));
-            checkDeadline(deadline);if(!clearAt(c,v,p,(from+(to-from)*f)/1000,timing,deadline))throw new NoSafePoint(tr("此段连续手势经过噪域，应在此抬指"));}
+        // Translation has an analytic sweep, rotation and scale still require
+        // samples. Cover every archived millisecond, including odd ticks of a
+        // stationary HOLD. Keep the spatial subdivision for long moves.
+        int ticks=(int)Math.max(1,Math.min(16384,Math.abs(duration)));
+        int perTick=(int)Math.max(1,Math.min(16384/ticks,Math.ceil(distance/(2*ticks))));
+        int count=ticks*perTick;
+        for(int i=0;i<=count;i++){
+            double f=i/(double)count;
+            Point p=i==0?a:i==count?b:new Point(a.getX()+(b.getX()-a.getX())*(float)f,
+                    a.getY()+(b.getY()-a.getY())*(float)f);
+            checkDeadline(deadline);
+            if(!clearAt(c,v,p,(from+duration*f)/1000,timing,deadline))
+                throw new NoSafePoint(tr("此段连续手势经过噪域，应在此抬指"));
+        }
     }
 }

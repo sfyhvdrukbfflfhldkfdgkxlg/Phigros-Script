@@ -29,8 +29,12 @@ public final class PreparedChartStore {
     public static final int MAX_FILES=64;
     private static final Map<Chart,Binding> sources=Collections.synchronizedMap(new WeakHashMap<Chart,Binding>());
     private static final Object diskLock=new Object();
-    private static final Viewport CLOUD_VIEW=new Viewport(0,0,1920,1080);
-    private static final TouchBounds CLOUD_BOUNDS=new TouchBounds(0,0,1919,1079);
+    static final Viewport CLOUD_VIEW=new Viewport(0,0,1920,1080);
+    // Lay out the cloud routes *inside* TouchSafety's default 20/24/32 dp
+    // margins at a 360 dp reference height. Reserving this space before
+    // planning lets the compiler choose a different yellow lead-in or a
+    // second hold contact instead of clipping an already certified route.
+    static final TouchBounds CLOUD_BOUNDS=new TouchBounds(60,72,1859,983);
     static final String PORTABLE_SETTINGS=PreparedTrajectory.POLICY+"|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1";
     private static final ThreadLocal<ImportGeometry> importBatch=new ThreadLocal<>();
     private static final class Geometry {
@@ -180,7 +184,8 @@ public final class PreparedChartStore {
         DataInputStream in=new DataInputStream(new BufferedInputStream(archiveData));
         PlaybackArchive archive=PlaybackArchive.readHeader(in,archiveBytes,fingerprint);
         Chart chart=archive.chart();
-        GesturePlan plan=PreparedTrajectory.readCloud(chart,window.profile,CLOUD_VIEW,CLOUD_BOUNDS,in,archive.trackLength,fingerprint,geometry.viewport,geometry.bounds,cancel);
+        GesturePlan plan=CloudTrackUpdate.install(context,in,archive.trackLength,fingerprint,chart,window.profile,
+                CLOUD_VIEW,CLOUD_BOUNDS,geometry.viewport,geometry.bounds,cancel);
         check(cancel);
         byte[] tracks=plan.encodePrepared(fingerprint);
         archive=archive.withTrackLength(tracks.length);

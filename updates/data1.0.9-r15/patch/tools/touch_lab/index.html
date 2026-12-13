@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' file:; style-src 'self' 'unsafe-inline' file:; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>Touch Lab · Phigros Script</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<svg aria-hidden="true" style="display:none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<symbol id="i-open" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h8m5 0h3M4 17h3m5 0h8"/><circle cx="14.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/></symbol>
+<symbol id="i-songs" viewBox="0 0 24 24"><path d="M5 5h14M5 12h8M5 19h6M17 18v-7l4-1"/><ellipse cx="15" cy="18" rx="2" ry="1.7"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="i-step" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 5v14l11-7Z"/><path d="M18 5v14"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 4v16l13-8Z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 6v12M16 6v12"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+<symbol id="i-compare" viewBox="0 0 24 24"><path d="M3 6h15l-3-3M21 18H6l3 3M4 10v3m16-2v3"/></symbol>
+</defs></svg>
+<header><div class="bar">
+<div class="brand"><svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="12" fill="#4159e8"/><circle cx="21" cy="19" r="10.5" fill="none" stroke="white" stroke-width="2" opacity=".5"/><circle cx="21" cy="19" r="4.5" fill="#fff"/><path d="M7 33 21 19" stroke="white" stroke-width="3"/><circle cx="30" cy="9" r="3.2" fill="#9efce7"/></svg><span>Touch Lab<small>PHIGROS SCRIPT</small></span></div>
+<nav><button class="active" data-i="playback"></button><button id="chapter" data-i="chapter"></button></nav>
+<div class="tools">
+<button id="open"><svg><use href="#i-open"/></svg><span data-i="import"></span></button>
+<input hidden type="file" id="trackFile" accept=".ptg,.gz,.strokes">
+<button id="export"><svg><use href="#i-export"/></svg><span data-i="export"></span></button>
+<button id="lang" class="square">EN</button>
+</div>
+</div></header>
+<main>
+<div class="heading">
+  <button class="title" id="choose"><span class="eyebrow" id="meta"></span><span class="song"><b id="song">Touch Lab</b><span id="difficulty"></span><svg><use href="#i-down"/></svg></span></button>
+  <div class="controls"><div class="selectWrap"><select id="version"></select></div>
+  <button id="options" class="outlined"><svg><use href="#i-settings"/></svg><span data-i="rules"></span></button></div>
+</div>
+<div id="error" role="alert" hidden></div>
+<div class="layout">
+<div class="left">
+<section class="monitor">
+<div class="screenHead"><span class="status"><i></i><span data-i="monitor"></span></span><span id="mode"></span><label><input id="ghost" type="checkbox" checked><span data-i="ghost"></span></label></div>
+<div class="screen"><canvas id="scene" width="1920" height="1080" aria-label="Touch positions and moving judgement strips"></canvas>
+<span class="timecode" id="timecode"></span><div id="loader" role="status">…</div></div>
+<div class="legend"><span data-i="tap"></span><span data-i="drag"></span><span data-i="holdNote"></span><span data-i="flick"></span><span data-i="zone"></span><span data-i="finger"></span></div>
+<div class="transport">
+  <div class="scrub"><canvas id="overview"></canvas><div id="needle"></div>
+    <input type="range" id="position" min="0" step="1" value="0"></div>
+  <div class="playbar">
+    <div class="time"><input id="clock" value="00:00.000" inputmode="text" spellcheck="false"><span>/</span><span id="length"></span></div>
+    <div class="player">
+      <button id="before" class="reverse"><svg><use href="#i-step"/></svg></button>
+      <button id="play"><svg><use href="#i-play"/></svg></button>
+      <button id="after"><svg><use href="#i-step"/></svg></button>
+    </div>
+    <div class="rate"><select id="speed" aria-label="Speed"><option>0.1×</option><option selected>0.25×</option><option>0.5×</option><option>1×</option><option>2×</option></select><button id="oneBack">−1 ms</button><button id="oneNext">+1 ms</button></div>
+  </div>
+</div>
+</section>
+<section class="inspector" id="inspector"></section>
+</div>
+<aside>
+<section class="metrics">
+  <div class="score"><div><span class="eyebrow" data-i="simResult"></span><div id="number">—</div></div><span id="medal">–</span></div>
+  <div class="counts" id="counts"></div>
+  <div id="referenceLabel" hidden></div>
+  <div class="comparison"><div><span data-i="first8"></span><strong id="risks">–</strong></div><div><span data-i="steals"></span><strong id="steals">–</strong></div><div><span data-i="blocked"></span><strong id="blocked">–</strong></div></div>
+</section>
+<section class="review">
+  <div class="subhead"><h2 data-i="events"></h2><span class="pill" id="eventN"></span><div class="nextGroup"><button id="prevEvt" class="reverse"><svg><use href="#i-next"/></svg></button><button id="nextEvt"><svg><use href="#i-next"/></svg></button></div></div>
+  <div class="filters"><select id="filter"></select><input id="noteId" type="search" placeholder="# ID" autocomplete="off"></div>
+  <div id="eventList" tabindex="0"></div>
+</section>
+</aside>
+</div>
+<footer><span data-i="disclaimer"></span><span id="librarySize"></span></footer>
+</main>
+<dialog id="browser"><div class="dhead"><h2 data-i="catalog"></h2><button class="close"><svg><use href="#i-close"/></svg></button></div>
+<div class="search"><input type="search" id="find" autocomplete="off"><select id="diff"><option value="">ALL</option><option>AT</option><option>IN</option><option>HD</option><option>EZ</option><option>SP</option></select></div><div class="results" id="songs"></div></dialog>
+<dialog id="panel"><div class="dhead"><h2 data-i="rules"></h2><button class="close"><svg><use href="#i-close"/></svg></button></div>
+<form id="settings">
+<label><span data-i="fps"></span><select name="fps"><option>60</option><option>90</option><option>120</option><option>144</option><option>165</option><option>240</option></select></label>
+<label><span data-i="backend"></span><select name="aosp"><option value="true">Android · AOSP</option><option value="false">Root · Float</option></select></label>
+<label><span data-i="offset"></span><input type="number" name="offset" min="-500" max="500" required></label>
+<label><span data-i="phase"></span><select name="phase"><option>0</option><option>0.25</option><option>0.5</option><option>0.75</option></select></label>
+<label><span data-i="half"></span><input type="number" min="16" max="480" step=".1" name="half" required></label>
+<label><span data-i="perfect"></span><input type="number" name="perfect" min="1" max="160" required></label>
+<label><span data-i="good"></span><input type="number" min="1" max="180" name="good" required></label>
+<label><span data-i="early"></span><input type="number" name="bad" min="1" max="240" required></label>
+<label><span data-i="holdGap"></span><input type="number" min="0" max="150" name="holdGap" required></label>
+<label><span data-i="speed"></span><input type="number" min=".1" max="5" name="minSpeed" step=".05" required></label>
+<label><span data-i="noise"></span><input type="checkbox" name="noise"></label>
+<p id="details"></p><div class="dialogActions"><button type="button" id="reset" data-i="reset"></button><button type="submit" class="primary" data-i="run"></button></div>
+</form></dialog>
+<dialog id="batch"><div class="dhead"><h2 data-i="chapter"></h2><button class="close"><svg><use href="#i-close"/></svg></button></div>
+<p id="batchText"></p><div class="results" id="batchRows"></div>
+<div class="dialogActions"><button id="redo" class="primary" data-i="run"></button></div></dialog>
+<dialog id="download"><div class="dhead"><h2 data-i="export"></h2><button class="close"><svg><use href="#i-close"/></svg></button></div>
+<div class="results"><button id="csv" data-i="csv"></button><button id="json" data-i="json"></button></div></dialog>
+<script src="catalog.js"></script>
+<script src="decode.js"></script>
+<script src="engine.js"></script>
+<script src="scene.js"></script>
+<script src="ui.js"></script>
+</body></html>

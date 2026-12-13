@@ -144,7 +144,9 @@ public final class TouchSafety {
             try{p=route.at(chart,time,viewport,bounds);}
             finally{if(priorPlanning==null)TapMod.planning.remove();else TapMod.planning.set(priorPlanning);}
             ContactPlanner.Anchor anchor=route.anchor(time);
-            return escape(chart,anchor.note,time/1000.0,viewport,p,previous,previousTime,offline,pureHold,!anchor.precise&&!plan.hasFlickPath(event));
+            boolean body=route.flick&&anchor.note==route.head&&route.holdBody(time);
+            return escape(chart,anchor.note,time/1000.0,viewport,p,previous,previousTime,offline,
+                    pureHold||body,!anchor.precise&&(!route.flick||body));
         }
         if(!enabled&&!inwardFlick)return escape(chart,event.getNote(),time/1000.0,viewport,plan.point(chart,event,time,viewport,screen,bounded),previous,previousTime,offline,pureHold,!plan.hasFlickPath(event));
         Point p;

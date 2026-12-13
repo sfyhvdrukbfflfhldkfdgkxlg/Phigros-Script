@@ -4,8 +4,8 @@ To build the library before signing the APK, pass --source-base upload/baseline-
 The work directory records the input APK, source digests and trajectory settings for resume.
 Requires Java and the pinned Android SDK 35, dex2jar, ECJ, Kotlin and JSON jars in
 updates/data1.0.9-r15/tools (the same dependencies used by tests/run_r16.py).
-Example: python patch/tools/build_cloud_plans.py charts.zip --apk signed.apk
-         --work /tmp/phigros-compiler --out cloud --jobs 2
+Example: python patch/tools/build_cloud_plans.py charts.zip --source-base upload/baseline-r15.apk
+         --work /tmp/phigros-compiler --members-only --jobs 2
 """
 import argparse
 import concurrent.futures
@@ -24,14 +24,20 @@ ROOT = Path(__file__).resolve().parents[2]
 TOOLS = Path(os.environ.get("PHIGROS_PLAN_TOOLS", ROOT / "tools")).resolve()
 SOURCE = ROOT / "patch/tools/CompileCloudPlans.java"
 TARGET = "io.github.phiscript.input.CompileCloudPlans"
-DEFAULT_BASE = "https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.5/"
+V5_BASE = "https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.5/"
 SHARD_SIZE = 15 * 1024 * 1024
 TRAJECTORY_VERSION = 5
-POLICY = "gesture-clearance-v8"
+V5_POLICY = "gesture-clearance-v8"
+POLICY = "gesture-clearance-v9"
 SETTINGS = POLICY.encode("ascii") + b"|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1"
 
 
-def inspect_member(path):
+def inspect_member(path, policy=POLICY):
+    fingerprint, timeline, tracks = read_member(path, policy)
+    return fingerprint, 114 + len(timeline) + len(tracks)
+
+
+def read_member(path, policy=POLICY):
     """Verify the inner PTPA and PTG checksums, source fingerprint and planner revision."""
     with gzip.open(path, "rb") as stream:
         header = stream.read(114)
@@ -48,7 +54,8 @@ def inspect_member(path):
         if len(timeline) != timeline_size or hashlib.sha256(timeline).digest() != header[78:110]:
             raise ValueError(f"Damaged timeline: {path}")
         track = stream.read(track_size)
-        prefix = struct.pack(">4sIH", b"PTG1", TRAJECTORY_VERSION, len(fingerprint)) + fingerprint + struct.pack(">H", len(SETTINGS)) + SETTINGS
+        settings = policy.encode("ascii") + SETTINGS[SETTINGS.index(b"|"):]
+        prefix = struct.pack(">4sIH", b"PTG1", TRAJECTORY_VERSION, len(fingerprint)) + fingerprint + struct.pack(">H", len(settings)) + settings
         if len(track) != track_size or not track.startswith(prefix):
             raise ValueError(f"Incompatible gesture policy or source fingerprint: {path}")
         # Salt, profile, viewport and bounds precede the four v5 routing metrics.
@@ -57,7 +64,7 @@ def inspect_member(path):
             raise ValueError(f"Incomplete touch plan: {path}")
         if hashlib.sha256(memoryview(track)[:-32]).digest() != track[-32:] or stream.read(1):
             raise ValueError(f"Damaged playback tracks: {path}")
-        return fingerprint.decode("ascii"), len(header) + timeline_size + track_size
+        return fingerprint.decode("ascii"), timeline, track
 
 
 def compile_java(files, api, directory):
@@ -241,25 +248,34 @@ def main():
     compiler.add_argument("--apk", type=Path, help="signed APK containing the updated planner")
     compiler.add_argument("--source-base", type=Path, help="compile the planner from source against the signed R15 baseline")
     parser.add_argument("--work", type=Path, required=True, help="persistent directory for verified members")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--out", type=Path, help="output directory for a new standalone shard set")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--heap", default="650m", help="Java heap size for each compiler process")
-    parser.add_argument("--github-base", default=DEFAULT_BASE)
+    parser.add_argument("--github-base", help="download prefix for a new standalone shard set")
+    parser.add_argument("--members-only", action="store_true", help="prepare local replacement tracks for the v5 installer")
     parser.add_argument("--drive-ids", type=Path, help="JSON object mapping published shard names to Drive file IDs")
     parser.add_argument("--archive", action="store_true", help="also create the complete offline ZIP and signed-build receipt")
     parser.add_argument("--pack-only", action="store_true")
     parser.add_argument("--partial", action="store_true", help="emit only completed shards while a compile is still running")
     args = parser.parse_args()
+    if args.members_only and (args.pack_only or args.partial or args.archive):
+        parser.error("--members-only does not publish or package shards")
+    if not args.members_only and not (args.out and args.github_base):
+        parser.error("use --members-only or supply --out and --github-base for a new shard set")
     if args.partial and args.archive:
         parser.error("--archive requires a complete library")
     if not 1 <= args.jobs <= 32 or (not args.pack_only and not (args.apk or args.source_base)):
         parser.error("supply --apk, --source-base or --pack-only and choose 1–32 jobs")
-    args.zip, args.work, args.out = (p.resolve() for p in (args.zip, args.work, args.out))
+    args.zip, args.work = args.zip.resolve(), args.work.resolve()
+    if args.out:
+        args.out = args.out.resolve()
     args.work.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(args.zip) as archive:
         catalog = json.loads(archive.read("swordalt-catalog.json"))
     if not args.pack_only:
         compile_members(args, catalog["entries"])
+    if args.members_only:
+        return
     with zipfile.ZipFile(args.zip) as source:
         pack(args, catalog, source)
         if args.archive:
