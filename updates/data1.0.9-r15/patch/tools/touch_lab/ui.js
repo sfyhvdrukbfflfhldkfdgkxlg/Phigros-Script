@@ -13,7 +13,7 @@ const labels={
   export:["导出报告","Export"],rules:["判定设置","Settings"],monitor:["触点监视器","Touch view"],
   ghost:["叠加对照","Overlay"],tap:["点击","Tap"],drag:["滑键","Drag"],holdNote:["长按","Hold"],
   flick:["滑动","Flick"],zone:["噪域","Noise"],finger:["触点","Touch"],simResult:["模拟得分","Simulated score"],
-  first8:["首 8 ms 重叠","Overlap · 8 ms"],steals:["黄键抢蓝","Drag → tap"],blocked:["判定时拦截","Blocked hits"],
+  first8:["首 8 ms · 黄/红","8 ms · Drag/Flick"],steals:["抢蓝 · 黄/红","Tap · Drag/Flick"],blocked:["判定时拦截","Blocked hits"],
   events:["事件定位","Events"],catalog:["选择谱面","Chart library"],
   disclaimer:["离线判定模型 · 分数仅供排查触点，实际判定以游戏内结算为准。","Offline estimates for touch diagnostics. Actual game results may differ."],
   fps:["采样率 (Hz)","Sampling (Hz)"],backend:["坐标模式","Coordinates"],offset:["触点偏移 (ms)","Offset (ms)"],
@@ -27,13 +27,13 @@ const labels={
   choose:["选择谱面","Select chart"],close:["关闭","Close"],version:["轨迹版本","Trace version"],
   noteId:["音符或轨迹编号","Note or source ID"],filter:["事件筛选","Show events"],lang:["切换语言","Change language"],
   auto:["APK 导入缓存","APK cache"],plan:["预计算数据","Portable plan"],old:["旧版轨迹","Earlier plan"],
-  custom:["导入的轨迹","Imported trace"],issues:["当前判定异常","Current errors"],risk:["黄蓝重叠与抢判","Drag / tap risks"],
+  custom:["导入的轨迹","Imported trace"],issues:["当前判定异常","Current errors"],risk:["黄键和红键抢蓝风险","Drag / flick risks"],
   mask:["噪域与重连","Noise & restarts"],notes:["全部音符","All notes"],past:["对照版异常","Reference errors"],
   sweep:["逐毫秒扫描噪域","1 ms mask audit"],probe:["触点进入噪域","Masked sample"],
   scanning:["正在逐毫秒核查触点…","Checking contacts every millisecond…"],
   clear:["含抬指末点，未触及噪域。","Clear, including final UP coordinates."],
   none:["没有符合的事件","No matching events"],loading:["正在校验轨迹并模拟…","Checking and simulating…"],
-  steal:["黄键抢蓝","Drag claimed tap"],overlap:["落点重叠","Down overlap"],approach:["接近蓝键","Near tap"],
+  steal:["黄键抢蓝","Drag claimed tap"],flickSteal:["红键抢蓝","Flick claimed tap"],overlap:["落点重叠","Down overlap"],approach:["接近蓝键","Near tap"],
   resume:["重新按下","New down"],capacity:["触点超限","Touch limit"],hold:["长按中断","Hold break"],
   miss:["未命中","Miss"],bad:["过早触发","Bad"],goodHit:["时间偏差","Good"],block:["触点进入噪域","Blocked touch"],
   here:["当前","Current"],other:["对照","Reference"],select:["选择一条事件查看触点位置","Select an event to inspect contact positions"],
@@ -76,14 +76,14 @@ function name(k){
   if(k==="custom")return L(k);
   const device=["auto","auto2","baseline","baseline2"].includes(k);
   const g=device&&getTrack(chart,k)?.geometry;
-  const build=k==="old"||k.startsWith("baseline")?"1.0.5":"1.0.6-rc1";
+  const build=k==="old"||k.startsWith("baseline")?"1.0.5":"1.0.6";
   return build+" · "+L(device?"auto":"plan")+(g?" · "+g.w+" × "+g.h:"");
 }
 function shortName(k){
   const g=getTrack(chart,k).geometry,size=g.w+"×"+g.h;
   if(recorded(k))return (k==="custom"?tr("导入","File"):tr("无障碍","Output"))+" · "+g.callbackMs+" ms · "+size;
   if(k.startsWith("auto")||k.startsWith("baseline"))
-    return (k.startsWith("auto")?"1.0.6-rc1":"1.0.5")+" · APK · "+size;
+    return (k.startsWith("auto")?"1.0.6":"1.0.5")+" · APK · "+size;
   return name(k);
 }
 function alt(){
@@ -202,11 +202,12 @@ function summary(){
     div.append(el("span",k),el("b",nice(s[k])));
     return div;
   }));
-  for(const [id,k] of [["risks","first8"],["steals","steals"],["blocked","blocked"]]){
+  for(const [id,k,flick] of [["risks","first8","flickFirst8"],["steals","steals","flickSteals"],["blocked","blocked"]]){
     const node=$(id);node.replaceChildren();
     if(k!=="blocked"&&recorded(version)){node.textContent="—";node.title=L("anonymous");continue}
-    if(ref)node.append(el("small",nice(ref.summary[k])));
-    node.append(nice(s[k]));
+    const value=stats=>flick?nice(stats[k])+"/"+nice(stats[flick]):nice(stats[k]);
+    if(ref)node.append(el("small",value(ref.summary)));
+    node.append(value(s));
     node.title=ref?name(alt())+" → "+name(version):name(version);
   }
   $("ghost").parentElement.title=ref?name(alt()):"";
@@ -231,7 +232,7 @@ function getEvents(key){
 }
 function title(e){
   if(e.kind==="note")return KIND[e.n.k]+" #"+e.n.id;
-  const key={noise:"block",good:"goodHit"}[e.kind]||e.kind;
+  const key=e.kind==="steal"&&e.sourceType===4?"flickSteal":({noise:"block",good:"goodHit"}[e.kind]||e.kind);
   return (e.ref?L("other")+" · ":"")+L(key);
 }
 function route(e){
@@ -264,7 +265,8 @@ function inspector(){
   let line;
   switch(lost?"hold":e.kind){
     case "approach":case "overlap":line=tr("进入蓝键预警带，未必触发判定。","Within the warning strip. This may not trigger a tap.");break;
-    case "steal":line=tr("黄键起手触发了蓝键","Drag DOWN claimed tap")+" · "+h.grade+" "+sign(h.delta);break;
+    case "steal":line=(e.sourceType===4?tr("红键起手触发了蓝键","Flick DOWN claimed tap"):
+      tr("黄键起手触发了蓝键","Drag DOWN claimed tap"))+" · "+h.grade+" "+sign(h.delta);break;
     case "resume":line=tr("原触点松开后，在此重新按下。","A new contact begins after a release.");break;
     case "noise":line=tr("触点被噪域拦截，抬起后才能重新生效。","Blocked until the next press.");break;
     case "probe":
@@ -355,7 +357,7 @@ async function openSweep(at){
 function filterList(initial){
   if(!current)return;
   let key=initial?(evidence(current).length?"issues":ref&&evidence(ref).length?"past":
-    current.summary.first8?"risk":current.summary.restarts?"mask":"notes"):$("filter").value;
+    (current.summary.first8||current.summary.flickFirst8)?"risk":current.summary.restarts?"mask":"notes"):$("filter").value;
   const keys=recorded(version)?["issues","mask","sweep","notes"]:["issues","risk","mask","notes"];
   if(ref)keys.push("past");
   if(!keys.includes(key))key="issues";
@@ -564,13 +566,13 @@ function pointFor(c,t){
 function report(r,key){
   const plan=getTrack(chart,key);
   const stats={...r.summary};
-  if(recorded(key))for(const metric of ["first8","steals","risks","restarts"])stats[metric]=null;
+  if(recorded(key))for(const metric of ["first8","steals","risks","flickRisks","flickFirst8","flickSteals","restarts"])stats[metric]=null;
   return {profile:r.opt,track:plan.settings,sha256:plan.digest,geometry:plan.geometry,summary:stats,
     audit:r.sweep&&{samples:r.sweep.samples,masked:r.sweep.masked,
       intervals:r.sweep.events.map(e=>({start:e.t,end:e.until,position:pointFor(e.c,e.t)}))},
     notes:r.judgments.map(h=>({id:h.note.id,type:KIND[h.note.k],target:h.note.t,end:h.note.end,time:h.t,
       grade:h.grade,delta:h.delta,distance:h.d,speed:h.speed,lost:h.lost,offscreen:h.offscreen,point:pointFor(h.c,h.t)})),
-    events:r.events.map(e=>({kind:e.kind,time:e.t,note:e.n?.id,grade:e.hit?.grade,point:pointFor(e.c,e.t),distance:e.d??e.hit?.d}))};
+    events:r.events.map(e=>({kind:e.kind,sourceType:e.sourceType,time:e.t,note:e.n?.id,grade:e.hit?.grade,point:pointFor(e.c,e.t),distance:e.d??e.hit?.d}))};
 }
 function download(type){
   const data=report(current,version);

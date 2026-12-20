@@ -49,7 +49,7 @@ async function main(){
     const blocked=r.events.filter(e=>e.kind==="noise").map(e=>({t:e.t,a:e.c.a,b:e.c.b,x:e.p.x,y:e.p.y}));
     const s=r.summary;
     const metrics={...s};
-    for(const key of ["steals","risks","first8","restarts"])delete metrics[key];
+    for(const key of ["steals","risks","first8","flickRisks","flickFirst8","flickSteals","restarts"])delete metrics[key];
     const checks=[];
     if(params.includes("--matrix")){
       for(const phase of [0,.5])for(const fps of [60,90,120,144,240]){

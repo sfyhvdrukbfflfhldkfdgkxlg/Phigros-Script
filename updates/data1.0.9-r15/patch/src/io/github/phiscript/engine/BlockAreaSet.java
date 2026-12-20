@@ -98,7 +98,8 @@ public final class BlockAreaSet {
         double offset=chart.getOffsetSeconds(),aspect=(double)view.getWidth()/view.getHeight();
         double x=(p.getX()-view.getLeft())/view.getWidth(),y=1.0-(p.getY()-view.getTop())/view.getHeight();
         double rx=(rounded.getX()-view.getLeft())/view.getWidth(),ry=1.0-(rounded.getY()-view.getTop())/view.getHeight();
-        return set.atChanges(from+offset,to+offset,t->set.touchCovered(x,y,t,aspect) || set.touchCovered(rx,ry,t,aspect));
+        boolean distinct=x!=rx||y!=ry;
+        return set.atChanges(from+offset,to+offset,t->set.touchCovered(x,y,t,aspect) || distinct && set.touchCovered(rx,ry,t,aspect));
     }
 
     /** Detect a moving touch crossing a static or translating rectangle between samples.
@@ -114,43 +115,26 @@ public final class BlockAreaSet {
         double x1=(last.getX()-view.getLeft())/view.getWidth(),y1=1-(last.getY()-view.getTop())/view.getHeight();
         if(set.touchCovered(x0,y0,a,aspect)||set.touchCovered(x1,y1,b,aspect))return true;
         if(a==b)return false;
-        ArrayList<BlockArea> active=new ArrayList<>();
-        if(set.normal.length!=0)set.normalIndex.collectWindow(1,0,set.normal.length,a,b,active);
-        if(set.subtract.length!=0)set.subtractIndex.collectWindow(1,0,set.subtract.length,a,b,active);
-        if(active.isEmpty())return false;
-        java.util.TreeSet<Double> times=new java.util.TreeSet<>();times.add(a);times.add(b);
-        for(BlockArea area:active){
-            timeCut(times,area.appear,a,b);timeCut(times,area.disappear,a,b);
-            for(Track track:new Track[]{area.move,area.rotate,area.scale}){
-                int trackStart=Arrays.binarySearch(track.time,a);if(trackStart<0)trackStart=-trackStart-1;
-                // Include the first keyframe after b: its segment may span the
-                // whole query. Do not scan the rest of a long animation track.
-                for(int i=trackStart;i<track.time.length&&(i==0||track.time[i-1]<b);i++){
-                    double stamp=track.time[i];timeCut(times,stamp,a,b);
-                    if(track!=area.move||i==0||stamp<=a||track.time[i-1]>=b)continue;
-                    // Linear/constant segments need no easing subdivisions.
-                    if(track.easeX[i-1]==0&&track.easeY[i-1]==0)continue;
-                    double start=track.time[i-1],span=stamp-start;
-                    if(span<=0)continue;
-                    int lo=Math.max(1,(int)Math.floor((a-start)/span*100)),hi=Math.min(99,(int)Math.ceil((b-start)/span*100));
-                    for(int k=lo;k<=hi;k++)timeCut(times,start+span*k/100,a,b);
-                }
-            }
-        }
-        ArrayList<Double> cuts=new ArrayList<>(times);
-        for(int i=1;i<cuts.size();i++){
-            double left=cuts.get(i-1),right=cuts.get(i),l=Math.nextUp(left),r=Math.nextDown(right),mid=left+(right-left)*.5;
-            java.util.TreeSet<Double> crossings=new java.util.TreeSet<>();crossings.add(0.0);crossings.add(1.0);
-            boolean exact=false;
-            for(BlockArea area:active){
-                if(mid<area.appear||mid>=area.disappear||!area.translationOnly(l,r))continue;
+        Sweep sweep=set.sweep(a,b);
+        if(sweep.active.length==0)return false;
+        double[] cuts=sweep.cuts;
+        for(int i=1;i<cuts.length;i++){
+            double left=cuts[i-1],right=cuts[i],l=Math.nextUp(left),r=Math.nextDown(right),mid=left+(right-left)*.5;
+            BlockArea[] moving=sweep.moving==null?sweep.active:sweep.moving[i-1];
+            java.util.TreeSet<Double> crossings=null;
+            for(BlockArea area:moving){
+                if(sweep.moving==null&&(mid<area.appear||mid>=area.disappear||!area.translationOnly(l,r)))continue;
                 double[] p=area.local(lerp(x0,x1,(l-a)/(b-a)),lerp(y0,y1,(l-a)/(b-a)),l,aspect);
                 double[] q=area.local(lerp(x0,x1,(r-a)/(b-a)),lerp(y0,y1,(r-a)/(b-a)),r,aspect);
-                if(p==null||q==null)continue;exact=true;
+                if(p==null||q==null)continue;
+                if(crossings==null){
+                    crossings=new java.util.TreeSet<>();
+                    crossings.add(0.0);crossings.add(1.0);
+                }
                 cutCrossings(crossings,area,p,q,l,aspect,TOUCH_RADIUS);
                 if(set.subtract.length!=0)cutCrossings(crossings,area,p,q,l,aspect,-TOUCH_RADIUS);
             }
-            if(!exact)continue;
+            if(crossings==null)continue;
             double previous=0;
             for(double f:crossings){
                 double t=lerp(l,r,(previous+f)*.5),u=(t-a)/(b-a);
@@ -164,6 +148,77 @@ public final class BlockAreaSet {
         for(double t:cuts){double u=(t-a)/(b-a);if(set.touchCovered(lerp(x0,x1,u),lerp(y0,y1,u),t,aspect))return true;}
         return false;
     }
+    // Time cuts and pure translations depend on chart time, never on the
+    // touch coordinates. Reuse them for the float/pixel pair and every lane.
+    // Keep exact double timestamps. Never reuse the result of a collision.
+    private final java.util.concurrent.atomic.AtomicReferenceArray<Sweep> sweeps=
+            new java.util.concurrent.atomic.AtomicReferenceArray<>(16);
+    private Sweep sweep(double a,double b){
+        long key=Double.doubleToLongBits(a)*0x9e3779b97f4a7c15L+Double.doubleToLongBits(b);
+        int slot=(int)(key>>>60);
+        Sweep cached=sweeps.get(slot);
+        if(cached!=null&&cached.from==a&&cached.to==b)return cached;
+        Sweep result=new Sweep(this,a,b);
+        if(cacheWindows&&result.active.length<=2048&&result.cuts.length<=128&&result.moving!=null)
+            sweeps.set(slot,result);
+        return result;
+    }
+    private static final class Sweep {
+        final double from,to;
+        final double[] cuts;
+        final BlockArea[] active;
+        final BlockArea[][] moving;
+        Sweep(BlockAreaSet set,double a,double b){
+            from=a;to=b;
+            ArrayList<BlockArea> areas=new ArrayList<>();
+            if(set.normal.length!=0)set.normalIndex.collectWindow(1,0,set.normal.length,a,b,areas);
+            if(set.subtract.length!=0)set.subtractIndex.collectWindow(1,0,set.subtract.length,a,b,areas);
+            active=areas.toArray(new BlockArea[areas.size()]);
+            java.util.TreeSet<Double> times=new java.util.TreeSet<>();
+            times.add(a);times.add(b);
+            for(BlockArea area:active){
+                timeCut(times,area.appear,a,b);timeCut(times,area.disappear,a,b);
+                addKeys(times,area.move,a,b,true);
+                addKeys(times,area.rotate,a,b,false);
+                addKeys(times,area.scale,a,b,false);
+            }
+            cuts=new double[times.size()];
+            int n=0;
+            for(double t:times)cuts[n++]=t;
+            // Avoid a large Cartesian product for adversarial animation data.
+            // The uncached branch checks the same conditions per interval.
+            if(!set.cacheWindows||(long)active.length*cuts.length>16384||cuts.length>128){
+                moving=null;
+                return;
+            }
+            moving=new BlockArea[cuts.length-1][];
+            for(int i=1;i<cuts.length;i++){
+                double left=cuts[i-1],right=cuts[i],mid=left+(right-left)*.5;
+                double l=Math.nextUp(left),r=Math.nextDown(right);
+                areas.clear();
+                for(BlockArea area:active)
+                    if(mid>=area.appear&&mid<area.disappear&&area.translationOnly(l,r))areas.add(area);
+                moving[i-1]=areas.toArray(new BlockArea[areas.size()]);
+            }
+        }
+        private static void addKeys(java.util.Set<Double> times,Track track,double a,double b,boolean move){
+            int first=Arrays.binarySearch(track.time,a);
+            if(first<0)first=-first-1;
+            // The first key after b can terminate an easing segment spanning
+            // this whole interval. Include its internal knots as well.
+            for(int i=first;i<track.time.length&&(i==0||track.time[i-1]<b);i++){
+                double stamp=track.time[i];
+                timeCut(times,stamp,a,b);
+                if(!move||i==0||stamp<=a||track.time[i-1]>=b)continue;
+                if(track.easeX[i-1]==0&&track.easeY[i-1]==0)continue;
+                double start=track.time[i-1],span=stamp-start;
+                if(span<=0)continue;
+                int lo=Math.max(1,(int)Math.floor((a-start)/span*100)),hi=Math.min(99,(int)Math.ceil((b-start)/span*100));
+                for(int k=lo;k<=hi;k++)timeCut(times,start+span*k/100,a,b);
+            }
+        }
+    }
+
     private static void cutCrossings(java.util.Set<Double> crossings,BlockArea area,double[] p,double[] q,
                                      double time,double aspect,double radius){
         BlockArea.Geometry g=area.geometry(time,aspect);
@@ -420,8 +475,20 @@ public final class BlockAreaSet {
         final BlockArea[] areas;
         final BlockArea.Geometry[] poses;
         final int positives;
+        final TileIndex tiles;
         Frame(BlockAreaSet set,double time,double aspect){
             this.time=time;this.aspect=aspect;
+            // Dense particle effects can cover hundreds of regions per sample.
+            // Share the window's conservative shortlist, never a verdict or pose.
+            MaskWindow window=set.normal.length>=32&&Math.abs(time)<Integer.MAX_VALUE
+                    &&aspect>=1.0/32&&aspect<=32?set.mask((long)Math.floor(time*64),aspect):null;
+            tiles=window==null?null:window.tiles;
+            if(tiles!=null){
+                areas=tiles.shapes;
+                positives=areas.length;
+                poses=new BlockArea.Geometry[positives];
+                return;
+            }
             ArrayList<BlockArea> active=new ArrayList<>();
             if(set.normal.length!=0)set.normalIndex.collectWindow(1,0,set.normal.length,time,time,active);
             positives=active.size();
@@ -430,8 +497,30 @@ public final class BlockAreaSet {
             poses=new BlockArea.Geometry[areas.length];
             for(int i=0;i<areas.length;i++)poses[i]=areas[i].geometry(time,aspect);
         }
+        BlockArea.Geometry pose(int i){
+            BlockArea area=areas[i];
+            if(time<area.appear||time>=area.disappear)return null;
+            // The element is immutable and determined only by this frame.
+            // Concurrent misses can compute identical poses independently.
+            BlockArea.Geometry g=poses[i];
+            if(g==null)poses[i]=g=area.geometry(time,aspect);
+            return g;
+        }
         boolean positive(double x,double y,double r){
-            for(int i=0;i<positives;i++)if(areas[i].contains(poses[i],x,y,aspect,r))return true;
+            if(tiles!=null&&x>=0&&x<=1&&y>=0&&y<=1&&Math.abs(r)<=1.0/30){
+                int col=TileIndex.cell(x)*tiles.words,row=TileIndex.cell(y)*tiles.words;
+                for(int w=0;w<tiles.words;w++){
+                    long bits=tiles.columns[col+w]&tiles.rows[row+w];
+                    for(;bits!=0;bits&=bits-1){
+                        int i=(w<<6)+Long.numberOfTrailingZeros(bits);
+                        BlockArea.Geometry g=pose(i);
+                        if(g!=null&&areas[i].contains(g,x,y,aspect,r))return true;
+                    }
+                }
+            }else for(int i=0;i<positives;i++){
+                BlockArea.Geometry g=tiles==null?poses[i]:pose(i);
+                if(g!=null&&areas[i].contains(g,x,y,aspect,r))return true;
+            }
             return false;
         }
         // The high 16 bits count certain inversions, the low bits possible
@@ -452,7 +541,7 @@ public final class BlockAreaSet {
         long bits=Double.doubleToLongBits(time)*0x9e3779b97f4a7c15L;
         // A second slot keeps adjacent clock-guard samples from evicting each
         // other on hash collisions. The frame never rounds the timestamp.
-        int slot=(int)((bits^(bits>>>32))&31);
+        int slot=(int)(bits>>>59);
         Frame frame=frames.get(slot);
         if(frame==null || frame.time!=time || frame.aspect!=aspect){
             Frame backup=frames.get(slot+32);
@@ -570,11 +659,7 @@ public final class BlockAreaSet {
                 long firstCell=(long)Math.floor(Math.max(lo,key/16.0)*64);
                 long lastCell=(long)Math.floor(Math.min(hi,(key+1)/16.0)*64);
                 for(long cell=firstCell;cell<=lastCell;cell++){
-                    int maskSlot=(int)(cell & 15);
-                    MaskWindow mask=set.maskWindows.get(maskSlot);
-                    if(mask==null || mask.key!=cell || mask.aspect!=aspect){
-                        mask=new MaskWindow(set,cell,aspect);set.maskWindows.set(maskSlot,mask);
-                    }
+                    MaskWindow mask=set.mask(cell,aspect);
                     if(!mask.clear(x0,x1,y0,y1,set.singleInvert)
                             && !mask.clearRefined(set,x0,x1,y0,y1,lo,hi))return true;
                 }
@@ -583,12 +668,63 @@ public final class BlockAreaSet {
         return false;
     }
 
+    private MaskWindow mask(long cell,double aspect){
+        int slot=(int)(cell&15);
+        MaskWindow result=maskWindows.get(slot);
+        if(result==null||result.key!=cell||result.aspect!=aspect){
+            result=new MaskWindow(this,cell,aspect);
+            maskWindows.set(slot,result);
+        }
+        return result;
+    }
+
+    /** Screen-space broad phase for positive rectangles. A circle encloses
+     * every rotated pose over the window, including the larger soft margin.
+     * Unbounded transforms go in every cell. Exact tests retain the time,
+     * orientation and original local coordinates of every potential hit. */
+    private static final class TileIndex {
+        static final int SIDE=24;
+        final int words;
+        final BlockArea[] shapes;
+        final long[] columns,rows;
+        static int cell(double value){return Math.min(SIDE-1,Math.max(0,(int)(value*SIDE)));}
+        // Each shape occupies a contiguous range on either axis. A shape
+        // intersecting a query can start between its two endpoints.
+        long range(int word,int col0,int col1,int row0,int row1){
+            long horizontal=0,vertical=0;
+            for(int x=col0;x<=col1;x++)horizontal|=columns[x*words+word];
+            if(horizontal==0)return 0;
+            for(int y=row0;y<=row1;y++)vertical|=rows[y*words+word];
+            return horizontal&vertical;
+        }
+        TileIndex(ArrayList<BlockArea> active,ArrayList<PoseEnvelope> bounds,double aspect){
+            shapes=active.toArray(new BlockArea[active.size()]);
+            words=(shapes.length+63)>>>6;
+            columns=new long[words*SIDE];rows=new long[words*SIDE];
+            for(int i=0;i<shapes.length;i++){
+                PoseEnvelope box=bounds.get(i);
+                if(box.empty)continue;
+                int left=0,right=SIDE-1,bottom=0,top=SIDE-1;
+                if(box.known){
+                    double radius=Math.hypot(box.maxWidth+1.0/30,box.maxHeight+1.0/30)
+                            +box.centerTravel+1e-7;
+                    left=cell((box.x-radius)/aspect);right=cell((box.x+radius)/aspect);
+                    bottom=cell(box.y-radius);top=cell(box.y+radius);
+                }
+                for(int x=left;x<=right;x++)columns[x*words+(i>>>6)]|=1L<<(i&63);
+                for(int y=bottom;y<=top;y++)rows[y*words+(i>>>6)]|=1L<<(i&63);
+            }
+        }
+    }
+
     /** Each pose bounds both the possible and the guaranteed extent of a shape for one
      * short, binary-exact time window. Unknown motion remains possible but never certain. */
     private static final class MaskWindow {
         final long key;
         final double aspect,from,to;
         final ArrayList<PoseEnvelope> areas=new ArrayList<>();
+        final boolean hasInversions;
+        final TileIndex tiles;
         private volatile MaskWindow[] refined;
         MaskWindow(BlockAreaSet set,long key,double aspect){
             this(set,key,aspect,key/64.0,(key+1)/64.0);
@@ -597,8 +733,12 @@ public final class BlockAreaSet {
             this.key=key;this.aspect=aspect;this.from=from;this.to=to;
             ArrayList<BlockArea> active=new ArrayList<>();
             if(set.normal.length>0)set.normalIndex.collectWindow(1,0,set.normal.length,from,to,active);
+            int positives=active.size();
             if(set.subtract.length>0)set.subtractIndex.collectWindow(1,0,set.subtract.length,from,to,active);
+            hasInversions=active.size()!=positives;
             for(BlockArea area:active)areas.add(new PoseEnvelope(area,aspect,from,to));
+            tiles=!hasInversions&&positives>=32
+                    ?new TileIndex(active,areas,aspect):null;
         }
         // Restrict ambiguous bounds to short stretches with a single set of active
         // transform segments. Adjacent representable timestamps guarantee each
@@ -636,8 +776,21 @@ public final class BlockAreaSet {
             int possibleInvert=0,certainInvert=0;
             double px=(x0+x1)*.5*aspect,py=(y0+y1)*.5,hx=(x1-x0)*.5*aspect,hy=(y1-y0)*.5;
             double radius=Math.sqrt(hx*hx+hy*hy);
+            if(tiles!=null&&x0>=0&&y0>=0&&x1<=1&&y1<=1&&x0<=x1&&y0<=y1){
+                int xMin=TileIndex.cell(x0),xMax=TileIndex.cell(x1);
+                int yMin=TileIndex.cell(y0),yMax=TileIndex.cell(y1);
+                for(int w=0;w<tiles.words;w++){
+                    long bits=tiles.range(w,xMin,xMax,yMin,yMax);
+                    for(;bits!=0;bits&=bits-1){
+                        PoseEnvelope area=areas.get((w<<6)+Long.numberOfTrailingZeros(bits));
+                        if(area.containment(px,py,hx,hy,radius)!=0)return false;
+                    }
+                }
+                return true;
+            }
             for(PoseEnvelope area:areas){
                 int state=area.containment(px,py,hx,hy,radius);
+                if(!hasInversions&&state>0)return false;
                 if(area.subtract){if(state>0)possibleInvert++;if(state==2)certainInvert++;}
                 else{possiblePositive|=state>0;certainPositive|=state==2;}
             }
@@ -766,8 +919,37 @@ public final class BlockAreaSet {
                        double low,double high,java.util.List<Double> edges){
         double x=(p.getX()-v.getLeft())/v.getWidth(),y=1.0-(p.getY()-v.getTop())/v.getHeight();
         double aspect=(double)v.getWidth()/v.getHeight();
-        for(ActiveIndex index:new ActiveIndex[]{normalIndex,subtractIndex})
-            if(index.areas.length!=0)index.edges(1,0,index.areas.length,x,y,dx/v.getWidth(),-dy/v.getHeight(),stamp,aspect,low,high,edges,subtract.length!=0);
+        double vx=dx/v.getWidth(),vy=-dy/v.getHeight();
+        boolean both=subtract.length!=0;
+        // The candidate lanes query the same exact clock samples. Share the
+        // active shapes and poses with footprint tests at those timestamps.
+        if(cacheWindows){
+            Frame active=frame(stamp,aspect);
+            double[] span=new double[2];
+            TileIndex index=active.tiles;
+            double x0=x+low*vx,x1=x+high*vx,y0=y+low*vy,y1=y+high*vy;
+            // Clamp exterior lanes to edge cells, which include every
+            // off-screen box on that side. Huge or non-finite rays fall back.
+            if(index!=null&&Math.abs(low)<=32768&&Math.abs(high)<=32768
+                    &&Math.abs(vx)<=64&&Math.abs(vy)<=64&&Math.abs(x)<=64&&Math.abs(y)<=64){
+                int xMin=TileIndex.cell(Math.min(x0,x1)),xMax=TileIndex.cell(Math.max(x0,x1));
+                int yMin=TileIndex.cell(Math.min(y0,y1)),yMax=TileIndex.cell(Math.max(y0,y1));
+                for(int w=0;w<index.words;w++){
+                    long bits=index.range(w,xMin,xMax,yMin,yMax);
+                    for(;bits!=0;bits&=bits-1){
+                        int i=(w<<6)+Long.numberOfTrailingZeros(bits);
+                        BlockArea.Geometry pose=active.pose(i);
+                        if(pose!=null)active.areas[i].edges(x,y,vx,vy,pose,aspect,low,high,edges,both,span);
+                    }
+                }
+            }else for(int i=0;i<active.areas.length;i++){
+                BlockArea.Geometry pose=active.pose(i);
+                if(pose!=null)active.areas[i].edges(x,y,vx,vy,pose,aspect,low,high,edges,both,span);
+            }
+        }else{
+            if(normal.length!=0)normalIndex.edges(1,0,normal.length,x,y,vx,vy,stamp,aspect,low,high,edges,both);
+            if(both)subtractIndex.edges(1,0,subtract.length,x,y,vx,vy,stamp,aspect,low,high,edges,true);
+        }
     }
     public static boolean clip(double p,double step,double low,double high,double[] limits) {
         if(Math.abs(step)<1e-13)return p>=low && p<=high;
@@ -797,8 +979,7 @@ public final class BlockAreaSet {
             if(maxEnd[node]<=t || areas[lo].appear>t)return;
             if(hi-lo==1) {
                 if(t<areas[lo].disappear){
-                    areas[lo].edges(x,y,dx,dy,t,aspect,low,high,out,TOUCH_RADIUS);
-                    if(both)areas[lo].edges(x,y,dx,dy,t,aspect,low,high,out,-TOUCH_RADIUS);
+                    areas[lo].edges(x,y,dx,dy,areas[lo].geometry(t,aspect),aspect,low,high,out,both,new double[2]);
                 }
                 return;
             }
@@ -910,12 +1091,10 @@ public final class BlockAreaSet {
         private final double[] scaledCenterX,scaledCenterY;
         private final boolean proofInputsBounded;
         private RotationPrefix[] rotationPrefixes;
-        private int nextRotationPrefix,nextGeometry;
-        private Geometry[] geometries;
-        private volatile Geometry recentGeometry;
-        // Ring retention remains 96 immutable exact-time snapshots. The lookup
-        // index has a fixed 256 primitive slots; no boxing or temporal rounding.
-        private int[] geometryLookup;
+        private int nextRotationPrefix;
+        // A chart can contain 32k short-lived shapes. A small direct cache
+        // bounds inactive memory and avoids re-hashing a ring on every miss.
+        private volatile Geometry[] geometries;
 
         /** Immutable exact-time samples; no interpolation or temporal rounding. */
         private static final class Geometry {
@@ -1084,21 +1263,16 @@ public final class BlockAreaSet {
         }
         private Geometry geometry(double t,double aspect){
             long timeBits=Double.doubleToLongBits(t),aspectBits=Double.doubleToLongBits(aspect);
-            Geometry recent=recentGeometry;
-            if(recent!=null&&recent.time==timeBits&&recent.aspect==aspectBits)return recent;
-            // Keep D8's monitor-enter/exit region small and single-return. The
-            // immutable most recent sample is safe to read without the lock.
-            synchronized(this){return geometryLocked(t,aspect,timeBits,aspectBits);}
+            long hash=(timeBits^Long.rotateLeft(aspectBits,17))*0x9e3779b97f4a7c15L;
+            int slot=(int)(hash>>>60);
+            Geometry[] table=geometries;
+            Geometry cached=table==null?null:table[slot];
+            // Every entry is immutable. A concurrent replacement is at worst
+            // a miss. Full keys are checked before returning any snapshot.
+            if(cached!=null&&cached.time==timeBits&&cached.aspect==aspectBits)return cached;
+            synchronized(this){return geometryLocked(t,aspect,slot);}
         }
-        private Geometry geometryLocked(double t,double aspect,long timeBits,long aspectBits){
-            if(geometryLookup!=null){
-                int slot=geometryHash(timeBits,aspectBits),entry;
-                while((entry=geometryLookup[slot])!=0){
-                    Geometry cached=geometries[entry-1];
-                    if(cached.time==timeBits&&cached.aspect==aspectBits){recentGeometry=cached;return cached;}
-                    slot=(slot+1)&255;
-                }
-            }
+        private Geometry geometryLocked(double t,double aspect,int slot){
             int at=last(scale.time,t);double x=at<0?centerX:scaledCenterX[at],y=at<0?centerY:scaledCenterY[at];
             double scaleX=scale.valueAt(at,t,true),scaleY=scale.valueAt(at,t,false);
             if(at>=0&&at+1<scale.time.length){
@@ -1109,6 +1283,7 @@ public final class BlockAreaSet {
             double rotation=rotate.valueAt(at,t,true);
             if(at>=0&&rotate.time.length>1){
                 if(at>0){
+                    long aspectBits=Double.doubleToLongBits(aspect);
                     if(rotationPrefixes==null)rotationPrefixes=new RotationPrefix[2];RotationPrefix prefix=null;
                     for(RotationPrefix cached:rotationPrefixes)if(cached!=null&&cached.aspect==aspectBits){prefix=cached;break;}
                     if(prefix==null){prefix=new RotationPrefix(rotate,rotateAnchor,aspect);rotationPrefixes[nextRotationPrefix]=prefix;nextRotationPrefix=(nextRotationPrefix+1)%rotationPrefixes.length;}
@@ -1123,38 +1298,34 @@ public final class BlockAreaSet {
             }
             int moveIndex = last(move.time,t);
             Geometry result=new Geometry(t,aspect,x+move.valueAt(moveIndex,t,true)-centerX,y+move.valueAt(moveIndex,t,false)-centerY,Math.abs(scaleX),Math.abs(scaleY),Math.toRadians(rotation));
-            if(geometries==null){geometries=new Geometry[96];geometryLookup=new int[256];}
-            if(geometries[nextGeometry]!=null)removeGeometry(nextGeometry);
-            geometries[nextGeometry]=result;insertGeometry(nextGeometry);recentGeometry=result;
-            nextGeometry=(nextGeometry+1)%geometries.length;return result;
-        }
-        private static int geometryHash(long time,long aspect){long key=time^Long.rotateLeft(aspect,17);key^=key>>>33;key*=0xff51afd7ed558ccdL;return (int)(key^(key>>>32))&255;}
-        private void insertGeometry(int index){
-            Geometry value=geometries[index];int slot=geometryHash(value.time,value.aspect);
-            while(geometryLookup[slot]!=0)slot=(slot+1)&255;
-            geometryLookup[slot]=index+1;
-        }
-        private void removeGeometry(int index){
-            Geometry old=geometries[index];int slot=geometryHash(old.time,old.aspect);
-            while(geometryLookup[slot]!=index+1)slot=(slot+1)&255;
-            // Close the hole by shifting only entries whose probe chain passes
-            // through it. No tombstones, reallocation or quadratic reinsertion.
-            int hole=slot;
-            for(slot=(slot+1)&255;geometryLookup[slot]!=0;slot=(slot+1)&255){
-                Geometry following=geometries[geometryLookup[slot]-1];int home=geometryHash(following.time,following.aspect);
-                if(((slot-home)&255)>=((slot-hole)&255)){geometryLookup[hole]=geometryLookup[slot];hole=slot;}
-            }
-            geometryLookup[hole]=0;
+            if(geometries==null)geometries=new Geometry[16];
+            geometries[slot]=result;
+            return result;
         }
         static int last(double[] times,double t){int lo=0,hi=times.length;while(lo<hi){int mid=(lo+hi)>>>1;if(times[mid]<=t)lo=mid+1;else hi=mid;}return lo-1;}
         static double ratio(double value,double previous){return Math.abs(previous)<1e-38?1:value/previous;}
-        void edges(double x,double y,double dx,double dy,double t,double aspect,double low,double high,java.util.List<Double> out,double radius) {
-            double[] p=local(x,y,t,aspect),q=local(x+dx,y+dy,t,aspect);if(p==null||q==null)return;
-            double[] span={low,high};
-            Geometry g=geometry(t,aspect);
+        void edges(double x,double y,double dx,double dy,Geometry g,double aspect,double low,double high,
+                   java.util.List<Double> out,boolean both,double[] span) {
+            if(g.sx<1e-6||g.sy<1e-6)return;
+            // Keep the operations in local() order, including its rounding.
+            // A second, eroded footprint uses exactly the same transformed ray.
+            double x0=(x-g.x)*aspect,y0=y-g.y,x1=(x+dx-g.x)*aspect,y1=y+dy-g.y;
+            double u=centerX+(x0*g.c+y0*g.s)/aspect/g.sx, v=centerY+(-x0*g.s+y0*g.c)/g.sy;
+            double du=centerX+(x1*g.c+y1*g.s)/aspect/g.sx-u, dv=centerY+(-x1*g.s+y1*g.c)/g.sy-v;
+            span[0]=low;span[1]=high;
+            cutFootprint(u,v,du,dv,g,aspect,span,out,TOUCH_RADIUS);
+            if(both){
+                span[0]=low;span[1]=high;
+                cutFootprint(u,v,du,dv,g,aspect,span,out,-TOUCH_RADIUS);
+            }
+        }
+        private void cutFootprint(double u,double v,double du,double dv,Geometry g,double aspect,
+                                  double[] span,java.util.List<Double> out,double radius){
             double px=radius/(aspect*g.sx)+1e-8,py=radius/g.sy+1e-8;
             if(minX-px>maxX+px||minY-py>maxY+py)return;
-            if(clip(p[0],q[0]-p[0],minX-px,maxX+px,span)&&clip(p[1],q[1]-p[1],minY-py,maxY+py,span)){out.add(span[0]);out.add(span[1]);}
+            if(clip(u,du,minX-px,maxX+px,span)&&clip(v,dv,minY-py,maxY+py,span)){
+                out.add(span[0]);out.add(span[1]);
+            }
         }
         boolean covers(double x,double y,double time,double aspect,double radius) {
             if(time<appear||time>=disappear)return false;

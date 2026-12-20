@@ -1,0 +1,12 @@
+{
+  "version": "1.0.6",
+  "versionCode": 11016,
+  "channel": "stable",
+  "apk": "PhigrosScript_1.0.6.apk",
+  "apkSha256": "651fc256634d1b629358e190714f858418f04beeb9b0ae7c1c8419c01075a72c",
+  "source": "Source.zip",
+  "sourceSha256": "b3685c84cdf5842aa0bb701d336c44490a5349268cb1bf159535838cbd92fec9",
+  "touchLab": "TouchLab_1.0.6.zip",
+  "touchLabSha256": "ad3e9288364420bab71629734ab0afd7f787a1646e8bbe73901bb95161a78a70",
+  "certificateSha256": "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc"
+}

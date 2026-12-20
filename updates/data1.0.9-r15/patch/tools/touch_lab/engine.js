@@ -89,6 +89,7 @@ function simulate(chart,plan,options={}){
     hits.set(note,{note,c,t,grade,delta:t-note.t,d,...extra});
   }
   let peak=0,excess=0,blocked=0,restarts=0,unused=0,risks=0,first8=0,steals=0;
+  let flickRisks=0,flickFirst8=0,flickSteals=0;
   const active=[],motion=new Map(),holding=new Set();
   const frame=n=>Math.round((n+opt.phase)*1000/opt.fps);
   let start=Math.min(0,contacts[0]?.a??0,notes[0]?.t??0)-1;
@@ -203,7 +204,8 @@ function simulate(chart,plan,options={}){
   // Source IDs only enter this evidence pass. Removing them cannot change a grade.
   for(const c of contacts){
     const src=chart.byId.get(c.id);
-    if(src?.k!==2||c.first!==0)continue;
+    if((src?.k!==2&&src?.k!==4)||c.first!==0)continue;
+    const flick=src.k===4;
     let downRisk,frameRisk;
     for(const n of inRange(heads,c.a-18,c.a+220)){
       if(n.k!==1)continue;
@@ -215,10 +217,10 @@ function simulate(chart,plan,options={}){
         break;
       }
     }
-    if(downRisk)risks++;
+    if(downRisk){if(flick)flickRisks++;else risks++}
     if(frameRisk){
-      first8++;
-      event(downRisk?"overlap":"approach",frameRisk.t,c,frameRisk.n,{d:frameRisk.d});
+      if(flick)flickFirst8++;else first8++;
+      event(downRisk?"overlap":"approach",frameRisk.t,c,frameRisk.n,{d:frameRisk.d,sourceType:src.k});
     }
   }
   let counts={Perfect:0,Good:0,Bad:0,Miss:0},chain=0,maxCombo=0,byType=[0,0,0,0,0];
@@ -229,14 +231,18 @@ function simulate(chart,plan,options={}){
     if(hit.grade==="Perfect"||hit.grade==="Good"){chain++;maxCombo=Math.max(maxCombo,chain)}else chain=0;
     if(hit.lost!==undefined)hit.offscreen=offscreen(n,hit.lost,opt.half,plan.geometry);
     if(hit.grade!=="Perfect")event(hit.lost!==undefined?"hold":hit.grade.toLowerCase(),hit.lost??hit.t,hit.c,n,{hit});
-    if(hit.c&&n.k===1&&chart.byId.get(hit.c.id)?.k===2){
-      steals++;event("steal",hit.t,hit.c,n,{hit});
+    if(hit.c&&n.k===1){
+      const sourceType=chart.byId.get(hit.c.id)?.k;
+      if(sourceType===2||sourceType===4){
+        if(sourceType===4)flickSteals++;else steals++;
+        event("steal",hit.t,hit.c,n,{hit,sourceType});
+      }
     }
   }
   const count=notes.length;
   const ap=count>0&&counts.Perfect===count&&!plan.omitted&&!excess;
   const score=count?Math.round((900000*(counts.Perfect+.65*counts.Good)+100000*maxCombo)/count):0;
-  const summary={count,ap,score,...counts,maxCombo,byType,peak,excess,blocked,restarts,risks,first8,steals,unused,downs:contacts.length,omitted:plan.omitted};
+  const summary={count,ap,score,...counts,maxCombo,byType,peak,excess,blocked,restarts,risks,first8,steals,flickRisks,flickFirst8,flickSteals,unused,downs:contacts.length,omitted:plan.omitted};
   events.sort((a,b)=>a.t-b.t);
   return {opt,summary,contacts,events,judgments,end};
 }

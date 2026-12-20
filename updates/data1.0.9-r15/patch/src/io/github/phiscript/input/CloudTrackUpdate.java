@@ -8,17 +8,20 @@ import java.util.zip.GZIPInputStream;
 
 /**
  * Upgrade the immutable v5 download without storing a second library on the
- * device. The APK contains one compressed XOR stream per source fingerprint.
+ * device. The APK stores only changed tracks. PTD2 consumes both streams
+ * sequentially, even when a gesture is split and every later byte shifts.
  * The original archive is verified by CloudPlanSource and the reconstructed
  * track stream is verified by PreparedTrajectory, including its SHA-256.
  */
 final class CloudTrackUpdate extends InputStream {
-    private static final int MAGIC=0x50544431; // PTD1
+    private static final int MAGIC=0x50544432; // PTD2
     private final DataInputStream original,delta;
     private final byte[] block=new byte[8192];
     private final AtomicBoolean cancel;
     final int length;
-    private int remaining,baseRemaining;
+    private int remaining,baseRemaining,run;
+    private boolean copy;
+    private final byte[] single=new byte[1];
 
     static GesturePlan install(Context context, DataInputStream original, int size, String key,
             io.github.phiscript.engine.Chart chart, GestureProfile profile,
@@ -26,8 +29,8 @@ final class CloudTrackUpdate extends InputStream {
             io.github.phiscript.engine.Viewport destination, TouchBounds bounds, AtomicBoolean cancel)
             throws IOException {
         if(!key.matches("[0-9a-f]{64}"))throw invalid();
-        try(InputStream file=context.getAssets().open("touch-v9/"+key+".gz");
-                DataInputStream delta=new DataInputStream(new GZIPInputStream(file,8192))){
+        try(InputStream file=context.getAssets().open("touch-v10/"+key+".gz");
+                DataInputStream delta=new DataInputStream(new BufferedInputStream(new GZIPInputStream(file,16384),16384))){
             CloudTrackUpdate update=new CloudTrackUpdate(original,size,delta,cancel);
             return PreparedTrajectory.readCloud(chart,profile,reference,full,update,update.length,
                     key,destination,bounds,cancel);
@@ -45,36 +48,45 @@ final class CloudTrackUpdate extends InputStream {
         this.cancel=cancel;
     }
 
+    private void discard(int count)throws IOException{
+        while(count>0){
+            PreparedTrajectory.cancelled(cancel);
+            int n=Math.min(count,block.length);
+            original.readFully(block,0,n);
+            baseRemaining-=n;
+            count-=n;
+        }
+    }
+
     @Override public int read(byte[] out,int start,int count)throws IOException{
-        if(start<0||count<0||count>out.length-start)throw new IndexOutOfBoundsException();
+        if(start<0||count<0||start>out.length-count)throw new IndexOutOfBoundsException();
         if(count==0)return 0;
         PreparedTrajectory.cancelled(cancel);
         if(remaining==0){
             if(delta.read()!=-1)throw invalid();
-            // A shorter replacement can discard the tail, but still check the
-            // base stream's advertised size and gzip trailer before installation.
-            while(baseRemaining>0){
-                PreparedTrajectory.cancelled(cancel);
-                int n=Math.min(baseRemaining,block.length);
-                original.readFully(block,0,n);
-                baseRemaining-=n;
-            }
+            // Validate the full downloaded member, including its gzip trailer.
+            discard(baseRemaining);
             if(original.read()!=-1)throw invalid();
             return -1;
         }
-        int n=Math.min(Math.min(remaining,count),block.length);
-        delta.readFully(out,start,n);
-        int shared=Math.min(n,baseRemaining);
-        original.readFully(block,0,shared);
-        for(int i=0;i<shared;i++)out[start+i]^=block[i];
+        if(run==0){
+            int skip=delta.readInt(),size=delta.readInt();
+            if(skip<0||skip>baseRemaining||size==0||size>remaining||size< -remaining)throw invalid();
+            copy=size>0;
+            run=Math.abs(size);
+            if(copy&&run>baseRemaining-skip)throw invalid();
+            discard(skip);
+        }
+        int n=Math.min(count,Math.min(run,16384));
+        (copy?original:delta).readFully(out,start,n);
+        if(copy)baseRemaining-=n;
         remaining-=n;
-        baseRemaining-=shared;
+        run-=n;
         return n;
     }
 
     @Override public int read()throws IOException{
-        byte[] one=new byte[1];
-        return read(one,0,1)<0?-1:one[0]&255;
+        return read(single,0,1)<0?-1:single[0]&255;
     }
 
     private static IOException invalid(){

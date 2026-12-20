@@ -120,6 +120,29 @@ test("drag can take an upcoming tap, even when both input IDs are wrong",()=>{
   assert.equal(near.summary.steals,0);
   assert.equal(near.summary.first8,1);
 });
+test("red DOWN attribution distinguishes early tap claims from geometric proximity",()=>{
+  const notes=[note(1,4,530,450),note(2,1,670,450)];
+  const red=track(1,500,566,450,i=>500+3*i),blue=track(2,670,700,450);
+  const r=run(notes,[red,blue]);
+  assert.equal(r.summary.flickSteals,1);
+  assert.equal(r.summary.flickFirst8,1);
+  assert.equal(r.summary.flickRisks,1);
+  assert.equal(r.summary.Bad,1);
+  assert.equal(r.summary.steals,0);
+  assert.equal(r.summary.first8,0);
+  assert.equal(r.events.find(e=>e.kind==="steal").sourceType,4);
+  const blind=run(notes,[{...red,id:-1},blue]);
+  assert.equal(blind.summary.flickSteals,0);
+  assert.deepEqual(blind.judgments.map(h=>[h.t,h.grade]),r.judgments.map(h=>[h.t,h.grade]));
+  const near=run(notes,[track(1,500,566,i=>i<6?790:450,i=>500+3*i),blue]);
+  assert.equal(near.summary.flickSteals,0);
+  assert.equal(near.summary.flickFirst8,1);
+  assert.equal(near.summary.flickRisks,0);
+  const safe=run(notes,[track(1,500,566,i=>i<14?790:450,i=>500+3*i),blue]);
+  assert.equal(safe.summary.flickFirst8,0);
+  assert.equal(safe.summary.flickSteals,0);
+  assert.equal(safe.summary.ap,true);
+});
 test("moving noise blocks a held finger until UP, even after the area disappears",()=>{
   const n=note(2,2,700,500),gesture=track(22,500,750,500);
   const mask=t=>t>=570&&t<=625;

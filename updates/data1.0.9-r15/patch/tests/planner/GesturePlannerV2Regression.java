@@ -35,7 +35,10 @@ public final class GesturePlannerV2Regression {
         check(plan.events.size()==1,"shared flick split at "+when);
         TouchEvent e=plan.events.get(0);
         ContactPlanner.Route r=plan.routes.get(e);
-        check(e.getNote()==hold && r.flick && e.getStartMs()==200 && e.getEndMs()==900,"hold lifetime");
+        long release=when==900?918:900;
+        check(e.getNote()==hold && r.flick && e.getStartMs()==200 && e.getEndMs()==release,"hold/flick lifetime");
+        check(Math.round(hold.getEndSeconds()*1000)==900,"extended the chart note");
+        if(when==900)check(r.at(c,900,VIEW,BOUNDS).equals(r.at(c,917,VIEW,BOUNDS)),"moving after hold tail");
         float lo=1000,hi=0;
         for(long ms=Math.max(200,when-65); ms<=Math.min(900,when+65); ms++){
             Point p=r.at(c,ms,VIEW,BOUNDS);

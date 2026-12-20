@@ -34,6 +34,7 @@ PLANNER_TESTS = [
     ("patch/tests/planner/CloudTrackUpdateRegression.java", "io.github.phiscript.input.CloudTrackUpdateRegression"),
     ("patch/tests/planner/GesturePriorityRegression.java", "io.github.phiscript.input.GesturePriorityRegression"),
     ("patch/tests/planner/YellowGapRegression.java", "io.github.phiscript.input.YellowGapRegression"),
+    ("patch/tests/planner/FlickGapRegression.java", "io.github.phiscript.input.FlickGapRegression"),
     ("patch/tests/planner/GesturePlannerV2Regression.java", "io.github.phiscript.input.GesturePlannerV2Regression"),
     ("patch/tests/planner/PlannerVersionRegression.java", "io.github.phiscript.input.PlannerVersionRegression"),
 ]
@@ -50,6 +51,8 @@ RETAINED_TESTS = [
     ("patch/tests/r20/PreparedTrajectoryRegression.java", "io.github.phiscript.input.PreparedTrajectoryRegression"),
     ("patch/tests/r20/CloudProjectionRegression.java", "io.github.phiscript.input.CloudProjectionRegression"),
     ("patch/tests/r20/NoiseGestureRegression.java", "io.github.phiscript.input.NoiseGestureRegression"),
+    ("patch/tests/r18/NoiseGeometryCacheRegression.java", "io.github.phiscript.engine.NoiseGeometryCacheRegression"),
+    ("patch/tests/r20/NoiseGeometryLookupRegression.java", "io.github.phiscript.engine.NoiseGeometryLookupRegression"),
     ("patch/tests/r20/ContactVariationRegression.java", "io.github.phiscript.input.ContactVariationRegression"),
     ("patch/tests/r20/ImportOnlyPlaybackRegression.java", "io.github.phiscript.input.ImportOnlyPlaybackRegression"),
     ("patch/tests/r20/PlanningCancellationRegression.java", "io.github.phiscript.input.PlanningCancellationRegression"),
@@ -119,8 +122,10 @@ def main():
     host = cp(tests, models, api)
     compile_to(tests, host, [ROOT / t[0] for t in selected])
     failures = []
+    replay_checks = (".PhiraContactRegression", ".PortableHandoffRegression",
+                     ".PhiraFlickRearmRegression", ".PhiraHoldAndFlickRegression")
     for _, cls in selected:
-        replay = [a.replay.resolve()] if a.replay and cls.endswith((".PhiraContactRegression", ".PortableHandoffRegression")) else []
+        replay = [a.replay.resolve()] if a.replay and cls.endswith(replay_checks) else []
         if run("java", "-Dfile.encoding=UTF-8", "-Xmx1200m", "-cp", host, cls, *replay):
             failures.append(cls)
     print()

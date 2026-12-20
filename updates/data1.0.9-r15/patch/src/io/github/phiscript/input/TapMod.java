@@ -133,13 +133,16 @@ public final class TapMod {
         checkDeadline(deadline);
         if(!avoids(c))return true;
         if(!BlockAreaSet.mayTouchPath(c,v,p,p,t-timing.back,t+timing.ahead)){checkDeadline(deadline);return true;}
-        Point rounded=new Point(Math.round(p.getX()),Math.round(p.getY()));
+        float rx=Math.round(p.getX()),ry=Math.round(p.getY());
+        Point rounded=rx==p.getX()&&ry==p.getY()?p:new Point(rx,ry);
         for(double shift:timing.shifts){
             checkDeadline(deadline);boolean first=blocked(c,v,p,t+shift);checkDeadline(deadline);if(first)return false;
-            boolean second=blocked(c,v,rounded,t+shift);checkDeadline(deadline);if(second)return false;
+            if(rounded!=p&&blocked(c,v,rounded,t+shift))return false;
+            checkDeadline(deadline);
         }
         boolean blocked=BlockAreaSet.blockedAtChanges(c,v,p,rounded,t-timing.back,t+timing.ahead);checkDeadline(deadline);if(blocked)return false;
         blocked=BlockAreaSet.crossesTranslation(c,v,p,p,t-timing.back,t+timing.ahead);checkDeadline(deadline);if(blocked)return false;
+        if(rounded==p)return true;
         blocked=BlockAreaSet.crossesTranslation(c,v,rounded,rounded,t-timing.back,t+timing.ahead);checkDeadline(deadline);return !blocked;
     }
     static Point withinBounds(Chart c,Note n,double time,Viewport v,Point p,TouchBounds bounds) {
@@ -194,12 +197,16 @@ public final class TapMod {
         Point best=originalClear?start:null;
         boolean preferred=false;
         double nearest=Double.POSITIVE_INFINITY;
-        ArrayList<Double> lanes=new ArrayList<>();
-        lanes.add(0.0);
-        for(int step=1;step<=12;step++){lanes.add(radius*step/12);lanes.add(-radius*step/12);}
-        for(int lane=0;lane<lanes.size();lane++) {
+        // Gap centers are inserted between the judge normal and the regular
+        // lanes. Generate the fixed lanes only when the search reaches them.
+        ArrayList<Double> openings=new ArrayList<>();
+        for(int lane=0;lane<25+openings.size();lane++) {
             checkSearchBudget(deadline);
-            double shift=lanes.get(lane);
+            int grid=lane-openings.size();
+            double shift=lane==0?0:grid<=0?openings.get(lane-1):
+                    (grid%2==1?radius:-radius)*((grid+1)/2)/12;
+            // For a non-hold this is a strict lower bound on the old score.
+            if(!holdAnchor&&preferred&&shift*shift>=nearest)continue;
             if(Math.abs(shift+clipping)>radius+.01 || Math.abs(shift)>max)continue;
             Point origin=new Point((float)(start.getX()+shift*ny),(float)(start.getY()-shift*nx));
             double reach=Math.sqrt(Math.max(0,max*max-shift*shift));
@@ -256,11 +263,10 @@ public final class TapMod {
                 double[] band={Math.max(-width,-radius-clipping),Math.min(width,radius-clipping)};
                 if(BlockAreaSet.clip(start.getX(),ny,bounds.left,bounds.right,band)
                         && BlockAreaSet.clip(start.getY(),-nx,bounds.top,bounds.bottom,band)){
-                    int insert=1;
                     Point across=null;double acrossDistance=Double.POSITIVE_INFINITY;
                     for(double[] gap:safeGaps(c,v,start,ny,-nx,time,timing,band,deadline)){
                         double mid=(gap[0]+gap[1])*.5;
-                        if(Math.abs(mid)>.001)lanes.add(insert++,mid);
+                        if(Math.abs(mid)>.001)openings.add(mid);
                         // A slit parallel to the judge normal can fall entirely between the
                         // sampled lanes. Its transverse midpoint has the most edge reserve.
                         if(gap[1]-gap[0]<band[1]-band[0]-.01 && Math.abs(mid)<acrossDistance){

@@ -1,14 +1,31 @@
-# Phigros Script APK patch · 1.0.6-rc1
+# Phigros Script APK patch · 1.0.6
 
-本地候选版为 1.0.6-rc1（11014）。继续使用 1.0.5 的 v5 谱库，导入时验证原始轨迹并应用 APK 随附的 v9 更新。跨噪域时优先检查整段移动路径，遇到连续黄键先检查附近的蓝键和长条头。设备缓存包含无障碍续接所用的落点和短暂停顿。构建、导入、模拟和逐音符复查见 [Touch Lab 使用说明](tools/touch_lab/README.md)。模拟成绩仅用于定位触点问题。
+正式版 1.0.6（11016）沿用 1.0.5 的 v5 谱库。应用在导入时核验原始数据，再把随包的 v10 差异写入设备缓存。已安装旧版的用户需重新准备常用谱面的触点。打谱只读取已准备的坐标和时间轴。
 
-The local 1.0.6-rc1 candidate (11014) applies verified v9 track updates to the existing v5 library at import. It prioritizes moving masks over shake suppression and keeps drag approaches clear of tap and hold heads. The device cache stores continuation endpoints and pauses for flick rearming. See the [Touch Lab guide](tools/touch_lab/README.md) for the build, offline input simulation and per-note diagnostics. Simulation results do not certify in-game scores.
+- **红键续接**和黄键使用相同的间隔与移动距离设置，默认间隔 70 毫秒，默认距离为玩法区高度的 12%。间隔按判定时刻计算。超时、过远、滑速不足或路径受阻时另起触点。每个红键都要完成一次滑动。红黄交错时，两类音符各自记录上次命中的时间。需要绕开蓝键起手时，优先在红键判定窗口前完成移位并停稳。红键和长条同时起手时，至少保留 17 毫秒的按下时间，再在判定带内滑动。
+- **Phira 导入**复用包内已经解析的 JSON 和当前批次中通过校验的谱面。重复导入时，原生解码器先检查曲包并选谱，再用文件内容、曲包元数据、选中的文件名和外置噪域核对索引里的指纹。只有已保存的谱面大小和摘要也吻合时才复用标准化 JSON。重复导入依旧验证触点缓存，缓存缺失、设置变化或轨迹损坏会触发重建。外置噪域、设置变化和取消后的源文件保留均有回归检查。
+- **离线验证**可按 [Touch Lab 使用说明](tools/touch_lab/README.md) 构建模拟器，分别查看黄键、红键起手对蓝键的影响。模型给出的 AP 只代表所选测试条件。
+
+The stable 1.0.6 release (11016) verifies the 1.0.5 v5 library and applies the bundled v10 updates at import. Prepare existing charts again after upgrading. Playback reads the saved coordinates and timeline. Each flick needs its own swipe. Flicks and drags use the same default link limits of 70 ms and 12% of the playfield height. They track elapsed chart time separately. If a flick starts away from a nearby tap, the planner tries to complete the approach before the judgement window. A simultaneous hold and flick reserves 17 ms at the head before a shared swipe. Phira reuses parsed JSON and verified chart objects within the current batch. For repeat imports, the native decoder still validates the package and selects its chart. The importer checks the selected name, metadata, chart and sidecar bytes against a per-entry fingerprint and verifies the saved JSON before reusing it. Device trajectories are checked separately against the current settings and viewport. See the [Touch Lab guide](tools/touch_lab/README.md) to compare tap claims for flicks and drags in the offline model.
+
+The optional `sourceV1` field in `phira/index.json` is committed with the native index. Older indexes without this field trigger a full parse. Change the field version in `PhiraSourceReuse` if normalization semantics change. Deleting a chart also removes its index entry.
+
+### 测量导入速度 / Measure PEZ import time
+
+在 `updates/data1.0.9-r15` 下运行。传入相同谱面、旧版和新版 APK，默认先预热一轮，再取三轮中位数。每轮使用独立目录，计时包含读取 PEZ、解析、规划和写盘。重复导入前清空内存轨迹，并检查缓存内容保持一致。测试在宿主 JVM 上执行 APK 的导入逻辑。手机性能和存储速度会影响实测结果。
+
+Run the following from `updates/data1.0.9-r15`. The benchmark executes both APKs on the same host JVM with Android test models. Each round imports into fresh storage, clears in-memory trajectories and imports again. It compares cache hashes within each build. Reported medians exclude the first round. For a batch, supply several distinct PEZ files after the candidate APK.
+
+```powershell
+python patch/tests/benchmark_pez.py candidate.apk song.pez --previous previous.apk --out import-times.json
+python patch/tests/planner/run_planner.py --only FlickGapRegression YellowGapRegression
+```
 
 ## 已发布版本 / Published releases
 
-当前稳定版使用 [1.0.5 的构建与验证流程](../../1.0.5/README.md)。最新版入口为 `build_release.py` 和 `tests/run_release.py`。云端谱库编译器在 `tools/build_cloud_plans.py`。下方的早期构建和界面说明保留供旧版本参考。
+当前稳定版使用 [1.0.6 的构建与验证流程](../../1.0.6/README.md)。最新版入口为 `build_release.py` 和 `tests/run_release.py`。云端谱库编译器在 `tools/build_cloud_plans.py`。下方的早期构建和界面说明保留供旧版本参考。
 
-See the [1.0.5 build and verification instructions](../../1.0.5/README.md) for the current release. Use `build_release.py` and `tests/run_release.py` with the v5 library. Historical notes below apply to earlier releases.
+See the [1.0.6 build and verification instructions](../../1.0.6/README.md) for the current release. Use `build_release.py` and `tests/run_release.py` with the v5 library. Historical notes below apply to earlier releases.
 
 在 `updates/data1.0.9-r15` 目录运行 `patch/build_113.py` 构建 Android 版本 11005，运行 `patch/tests/run_113.py` 验证签名 APK。重建已发布的 data1.1.2（11003）时，请检出该发行版对应的源码。[data1.1.3 构建说明](../../data1.1.3/README.md) · [data1.1.2（11003）源码](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/tree/c3fb03582885ad38e31818af6c981479528dd025)
 

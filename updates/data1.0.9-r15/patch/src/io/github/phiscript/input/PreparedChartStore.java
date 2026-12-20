@@ -17,6 +17,7 @@ import io.github.phiscript.engine.Chart;
 import io.github.phiscript.engine.Viewport;
 import io.github.phiscript.root.PhiraImportControl;
 import java.io.*;
+import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
@@ -44,6 +45,7 @@ public final class PreparedChartStore {
     /** Device/settings snapshot is shared across every entry in one import. */
     private static final class ImportGeometry {
         final Context context;final int width,height;final boolean portrait;final SessionSettings settings;final GestureProfile profile;final Map<String,Geometry> variants=new HashMap<>();
+        ImportedCharts parsed;
         ImportGeometry(Context context){
             this.context=context;TapMod.init(context);int[] size=ChartMultiTouchPlayer.dimensions(context);
             width=Math.max(size[0],size[1]);height=Math.min(size[0],size[1]);portrait=size[0]<size[1];
@@ -297,9 +299,31 @@ public final class PreparedChartStore {
         ImportGeometry batch=importBatch.get();if(batch==null||!batch.context.getFilesDir().equals(context.getFilesDir()))batch=new ImportGeometry(context);Geometry geometry=batch.get(aspect,force);
         return ensure(context,chart,batch.profile,geometry.viewport,geometry.bounds,cancel);
     }
-    /** Native Phira loader calls this after its source checksum and parse have passed. */
-    public static void afterPhiraLoad(Context context,PhiraLibrary library,String id,Chart chart,byte[] bytes){
-        sources.put(chart,new Binding(digest(bytes),context.getApplicationContext(),true));
+    /** Owned by one native import invocation. Keep at most one chart strongly
+     * reachable, even if a large batch cannot commit or preparation is cancelled. */
+    public static final class ImportedCharts {
+        private final Map<String,WeakReference<Chart>> byDigest=new HashMap<>();
+        private Chart latest;
+        public void record(String digest){
+            latest=ImportCache.takeChart();
+            ImportCache.clear();
+            if(latest!=null)byDigest.put(digest,new WeakReference<>(latest));
+        }
+        Chart take(String digest){
+            WeakReference<Chart> ref=byDigest.remove(digest);
+            Chart chart=ref==null?null:ref.get();
+            if(chart==latest)latest=null;
+            return chart;
+        }
+    }
+    /** Called only after native size and digest checks on the committed source.
+     * Outside this batch or after GC the loader follows its normal parse path. */
+    public static Chart takeVerifiedPhira(String digest){
+        ImportGeometry batch=importBatch.get();
+        return batch==null||batch.parsed==null?null:batch.parsed.take(digest);
+    }
+    public static void afterPhiraLoad(Context context,Chart chart,String digest){
+        sources.put(chart,new Binding(digest,context.getApplicationContext(),true));
     }
     public static void afterChartLoad(ChartLibrary library,Chart chart,String json){
         try{
@@ -313,13 +337,13 @@ public final class PreparedChartStore {
         prepareBound(context,chart,entry.getAspectRatio(),entry.getForceAspectRatio(),cancel);
     }
     /** Source import has already committed. Incomplete preparation never removes a saved chart. */
-    public static void afterPhiraImport(Context context,PhiraLibrary library,Map<String,String> fingerprints){
+    public static void afterPhiraImport(Context context,PhiraLibrary library,Map<String,String> fingerprints,ImportedCharts parsed){
         if(Looper.myLooper()==Looper.getMainLooper())return;
         List<PhiraEntry> entries=new ArrayList<>();
         for(PhiraEntry entry:library.getEntries())if(fingerprints.containsKey(entry.getId()))entries.add(entry);
         int done=0,reused=0,computed=0;
         ImportGeometry previous=importBatch.get();
-        try{ImportGeometry batch=new ImportGeometry(context);importBatch.set(batch);
+        try{ImportGeometry batch=new ImportGeometry(context);batch.parsed=parsed;importBatch.set(batch);
         for(PhiraEntry entry:entries){
             try{check(null);String fingerprint=fingerprints.get(entry.getId());Geometry geometry=batch.get(entry.getAspectRatio(),entry.getForceAspectRatio());
                 if(fingerprint!=null&&verified(context,fingerprint,batch.profile,geometry)){reused++;done++;continue;}

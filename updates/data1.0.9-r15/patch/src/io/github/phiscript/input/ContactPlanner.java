@@ -8,7 +8,15 @@ import java.util.*;
 /** Reserve fresh heads first. DRAG checks an occupied judgement strip; FLICK needs movement. */
 final class ContactPlanner {
     static final int LIMIT=6;
-    private static final int RED_DOWN_MS=20,RED_TAIL_MS=18,RED_SETTLE_MS=34,RED_GAP_MS=360;
+    private static final int RED_DOWN_MS=20,RED_TAIL_MS=18,RED_SETTLE_MS=34;
+    // Start moving by half a 60 Hz frame before the beat. A partial first
+    // movement plus the next sample should still belong to this flick.
+    private static final int RED_ONSET_LEAD_MS=8;
+    private static final int HOLD_FLICK_DOWN_MS=17;
+    // Finish a displaced approach outside the flick window, including
+    // installation-time delay and a sampling margin. Retain the shorter
+    // approach if the long route has no safe head or runs out of fingers.
+    private static final int RED_APPROACH_MS=80+ContactVariation.MAX_DELAY_MS+12;
     // The earliest flick starts at hit - 36 ms - half the 48 ms stroke.
     private static final int RED_LEAD_MS=36+48/2;
     // Reserve >=2 frames at Phira's 60 Hz flick sampler so a moving route settles to 0 before swiping.
@@ -63,7 +71,7 @@ final class ContactPlanner {
         long end,free,pulse=Long.MIN_VALUE;
         // Chart time of the last yellow served by this finger, never a dispatch,
         // dwell or release time. A subsequent flick does not reset this clock.
-        long lastDrag=Long.MIN_VALUE;
+        long lastDrag=Long.MIN_VALUE,lastFlick=Long.MIN_VALUE;
         // Used to verify that a shorter or stationary route still serves its yellows.
         List<Note> sharedDrags;
         void shareDrag(Note note){
@@ -79,7 +87,8 @@ final class ContactPlanner {
         // A red swipe takes only a few frames of a shared long note. Outside
         // that interval the HOLD still needs its usual clearance from the wall.
         private NavigableMap<Long,Long> swipes;
-        void swipe(long start,long end){
+        void swipe(long beat,long start,long end){
+            lastFlick=beat;
             if(head.getType()!=3)return;
             if(swipes==null)swipes=new TreeMap<>();
             swipes.put(start-RED_TAIL_MS,end+RED_TAIL_MS);
@@ -223,15 +232,22 @@ final class ContactPlanner {
         Anchor a=r.anchor(t);
         return TapMod.withinBounds(chart,a.note,t/1000.0,view,r.at(chart,t,view,bounds),bounds,null,0,a.note.getType()==3,!a.precise&&a.note.getType()!=4);
     }
-    private boolean mobileFlick(Route r,long time,long end){
-        if(r.head.getType()==3)return false;
-        long gap=time-Math.max(r.free,r.pulse);
-        if(r.uses==1 && r.head.getType()==1 && time>r.end &&
-                (!profile.combineShots || time-hit(r.head)>160))return false;
-        return gap>=0 && gap<=RED_GAP_MS && room(r,r.end,end,false) &&
-                (r.end>=time || profile.connectFlicks || profile.combineShots);
+    private boolean mobileFlick(Route r,long beat,long start,long end){
+        if(r.head.getType()==3||start<Math.max(r.free,r.pulse))return false;
+        // Red and yellow clocks are independent. A yellow caught between
+        // two reds cannot turn a long pause into a short red-to-red link.
+        boolean afterRed=r.lastFlick!=Long.MIN_VALUE;
+        boolean afterYellow=r.lastDrag!=Long.MIN_VALUE;
+        long previous=afterRed?r.lastFlick:afterYellow?r.lastDrag:hit(r.head);
+        if(afterRed||afterYellow){
+            if(!profile.connectFlicks)return false;
+        }else if(!profile.combineShots)return false;
+        return beat>previous&&beat-previous<=profile.gapMs&&room(r,r.end,end,false);
     }
-    private boolean mayFlick(long time,long end){for(Route r:live)if(mobileFlick(r,time,end))return true;return false;}
+    private boolean mayFlick(long beat,long start,long end){
+        for(Route r:live)if(mobileFlick(r,beat,start,end))return true;
+        return false;
+    }
     private List<TouchEvent> sourceEvents(){
         List<TouchEvent> events=new ArrayList<>();
         PriorityQueue<Long> releases=new PriorityQueue<>();
@@ -254,15 +270,6 @@ final class ContactPlanner {
     private Band band(Note n,long ms){
         double seconds=Math.max(0,ms)/1000.;
         return new Band(chart.position(n,seconds,view,false),chart.judgeNormal(n,seconds,view));
-    }
-    private int competitors(Point point,List<Band[]> other){
-        int count=0;
-        // Phira Pro uses X_DIFF_MAX = .23625 in a two-unit-wide world.
-        double threshold=view.getWidth()*.119+2;
-        for(Band[] strip:other)for(Band pose:strip){
-            if(pose.distance(point)<=threshold){count++;break;}
-        }
-        return count;
     }
     private int chordRisk(Point point,Band[] own,List<Band[]> other){
         int score=0;
@@ -325,41 +332,36 @@ final class ContactPlanner {
         verified.add(key);
         return true;
     }
-    private Anchor specialDown(Anchor target,long start,long arrival){
-        if(arrival<=start)return target;
-        List<Band[]> heads=new ArrayList<>();
-        // A new finger for a drag/flick is still a click to Phira. It can
-        // consume an upcoming head before the special note is recognised.
-        for(List<Note> notes:headTimes.subMap(start-HEAD_PAST_MS,true,start+HEAD_EARLY_MS,true).values()){
-            for(Note n:notes)heads.add(new Band[]{band(n,start),band(n,start+12)});
+    // A displaced red DOWN must arrive early enough for the velocity
+    // tracker to settle before the certified swipe. Never move its endpoints.
+    private SpecialEntry flickDown(Anchor goal,long start,long up){
+        long down=start-RED_DOWN_MS;
+        Point point=goal.at(chart,down,view,bounds);
+        SpecialEntry chosen=null;
+        if(bridgeClear(goal,down,goal,start)){
+            chosen=new SpecialEntry(goal,down,start,point);
+            if(chosen.originalRisk==0)return chosen;
         }
-        if(heads.isEmpty())return target;
-        Point origin=target.at(chart,start,view,bounds);
-        try{origin=TapMod.withinBounds(chart,target.note,start/1000.,view,origin,bounds,null,0,false,!target.precise);}
-        catch(TapMod.NoSafePoint blocked){return target;}
-        int initial=competitors(origin,heads);
-        if(initial==0)return target;
-        int bestCount=initial;double shortest=Double.POSITIVE_INFINITY;
-        Anchor best=target;
-        for(float normal:new float[]{0,-.18f,.18f,-.36f,.36f,-.56f,.56f,-.8f,.8f,-1,1})
-        for(float lateral:new float[]{0,-.85f,.85f,-1.7f,1.7f}){
-            TapMod.checkPlanningCancelled();
-            Anchor candidate=new Anchor(target.note,lateral,normal,false);
-            Point p=candidate.at(chart,start,view,bounds);
-            int count=competitors(p,heads);
-            double distance=Math.hypot(p.getX()-origin.getX(),p.getY()-origin.getY());
-            if(count>=initial||count>bestCount||(count==bestCount&&distance>=shortest))continue;
-            if(!TapMod.clearAt(chart,view,p,start/1000.))continue;
-            Anchor fixed=pixel(target.note,p).certified();
-            if(!bridgeClear(fixed,start,target,arrival))continue;
-            best=fixed;bestCount=count;shortest=distance;
+        long latest=start-RED_SETTLE_MS;
+        long early=Math.min(latest,hit(goal.note)-RED_APPROACH_MS);
+        for(long arrival:new long[]{early,latest}){
+            if(!bridgeClear(goal,arrival,goal,start))continue;
+            for(int lead:new int[]{32,56,88,132}){
+                long earlier=arrival-lead;
+                if(earlier<0||!room(null,earlier,up,false))break;
+                SpecialEntry entry=new SpecialEntry(goal,earlier,arrival,point);
+                if(entry.find()==goal&&!bridgeClear(goal,earlier,goal,arrival))continue;
+                if(chosen==null||entry.bestRisk<chosen.bestRisk)chosen=entry;
+                if(chosen.bestRisk==0)break;
+            }
+            if(chosen!=null&&chosen.bestRisk==0)break;
         }
-        return best;
+        return chosen;
     }
-    // A fresh yellow contact is also a click. Check the moving strips over a
+    // A fresh yellow or red contact is also a click. Check moving strips over a
     // complete input frame plus *all* allowed installation-time delays. A
     // portable plan cannot consult judge-line geometry on the receiving device.
-    private final class DragEntry {
+    private final class SpecialEntry {
         final Anchor goal;
         final long start,arrival,quietEnd;
         final boolean noiseActive;
@@ -371,7 +373,7 @@ final class ContactPlanner {
         long originalRisk,bestRisk;
         double travel=Double.POSITIVE_INFINITY;
 
-        DragEntry(Anchor goal,long start,long arrival,Point origin){
+        SpecialEntry(Anchor goal,long start,long arrival,Point origin){
             this.goal=best=goal;
             this.start=start;
             this.arrival=arrival;
@@ -477,8 +479,8 @@ final class ContactPlanner {
             return best;
         }
     }
-    private DragEntry dragDown(Anchor goal,long arrival,long until){
-        DragEntry chosen=null;
+    private SpecialEntry dragDown(Anchor goal,long arrival,long until){
+        SpecialEntry chosen=null;
         for(int lead:DRAG_LEADS){
             // Only reserve a longer approach if every shorter entry risks
             // an immediate click. A far future HOLD must not take this DOWN.
@@ -488,7 +490,7 @@ final class ContactPlanner {
             try{
                 Point original=goal.at(chart,start,view,bounds);
                 Point point=TapMod.withinBounds(chart,goal.note,start/1000.,view,original,bounds,null,0,false,!goal.precise);
-                DragEntry option=new DragEntry(goal,start,arrival,point);
+                SpecialEntry option=new SpecialEntry(goal,start,arrival,point);
                 Anchor down=option.find();
                 if(down==goal&&!bridgeClear(goal,start,goal,arrival))continue;
                 if(chosen==null||option.bestRisk<chosen.bestRisk)chosen=option;
@@ -720,7 +722,7 @@ final class ContactPlanner {
             TapMod.checkPlanningCancelled();
             long t=hit(events.get(at).getNote());int end=at+1;
             while(end<events.size()&&hit(events.get(end).getNote())==t)end++;
-            live.removeIf(r->t-r.end>RED_GAP_MS+RED_LEAD_MS);
+            live.removeIf(r->t-r.end>profile.gapMs+RED_LEAD_MS);
             for(int i=at;i<end;i++){Route r=heads.get(events.get(i).getNote());if(r!=null)live.add(r);}
             ArrayList<Note> drags=new ArrayList<>();
             for(int i=at;i<end;i++){
@@ -793,37 +795,45 @@ final class ContactPlanner {
                 // Phira Pro uses a two-unit-wide world and tests speed on the second MOVE.
                 // Leave room above its 1.14 units/s threshold after integer pixel rounding.
                 if(distance<Math.hypot(dx,dy)*.88 || distance<view.getWidth()*.00065*(end-start)+1)continue;
-                boolean clear=true;Point[] samples=new Point[9];long[] times=new long[9];
-                for(int step=0;step<=8;step++) {
-                    float f=step/8f;long t=start+Math.round((end-start)*f);
-                    Point sample=new Point(a.getX()+(b.getX()-a.getX())*f,a.getY()+(b.getY()-a.getY())*f);
-                    if(!covered(red,t,sample) || base.note!=red&&!covered(base.note,t,sample)){clear=false;break;}samples[step]=sample;times[step]=t;
-                }
-                if(!clear)continue;
-                // Reject an unreachable judgement band before expensive noise
-                // queries. The same nine noise samples and segment still run
-                // for every geometrically admissible candidate.
-                for(int step=0;step<=8;step++){noiseChecks++;if(!TapMod.clearAt(chart,view,samples[step],times[step]/1000.0)){clear=false;break;}}
-                if(!clear)continue;
-                try{TapMod.segment(chart,view,a,b,start,end);}
-                catch(TapMod.NoSafePoint blocked){continue;}
+                if(!clearStroke(base.note,red,a,b,start,end))continue;
                 return new Anchor[]{pixel(base.note,a),pixel(base.note,b)};
             }
         }
         return null;
     }
+    /** Recheck in temporal order even when reusing a swipe backwards:
+     * a moving judge line or mask can invalidate just one direction. */
+    private boolean clearStroke(Note base,Note red,Point a,Point b,long start,long end){
+        boolean noiseActive=noise(start-TapMod.noiseLookBackMs(),end+TapMod.noiseLookAheadMs());
+        Point[] samples=noiseActive?new Point[9]:null;
+        for(int step=0;step<=8;step++){
+            float f=step/8f;
+            long t=start+Math.round((end-start)*f);
+            Point sample=new Point(a.getX()+(b.getX()-a.getX())*f,a.getY()+(b.getY()-a.getY())*f);
+            if(!covered(red,t,sample)||base!=red&&!covered(base,t,sample))return false;
+            if(noiseActive)samples[step]=sample;
+        }
+        if(!noiseActive)return true;
+        for(int step=0;step<=8;step++){
+            noiseChecks++;
+            long t=start+Math.round((end-start)*(step/8f));
+            if(!TapMod.clearAt(chart,view,samples[step],t/1000.0))return false;
+        }
+        try{TapMod.segment(chart,view,a,b,start,end);return true;}
+        catch(TapMod.NoSafePoint blocked){return false;}
+    }
     private void red(Note n,long hit){
         lastRedHit=hit;
         strokeMemo=new IdentityHashMap<>();bands=new IdentityHashMap<>();try{redCandidates(n,hit);}finally{strokeMemo=null;bands=null;}
     }
-    private static void placeStroke(Route route,Anchor[] stroke,long start,long end){
+    private static void placeStroke(Route route,Anchor[] stroke,long beat,long start,long end){
         Anchor from=stroke[0],to=stroke[1];
         long middle=start+(end-start)/2;
         float f=(middle-start)/(float)(end-start);
         route.keys.put(start,from);
         route.keys.put(middle,new Anchor(from.note,from.dx+(to.dx-from.dx)*f,from.dy+(to.dy-from.dy)*f,true));
         route.keys.put(end,to);
-        route.swipe(start,end);
+        route.swipe(beat,start,end);
         route.flick=true;
     }
     private boolean redQuietWindow(Route r,long preTime,Anchor preAnchor,long start,Point pStart){
@@ -869,7 +879,8 @@ final class ContactPlanner {
         Point from=preAnchor.at(chart,preTime,view,bounds);
         double dist=Math.hypot(targetPt.getX()-from.getX(),targetPt.getY()-from.getY());
         long moveGap=arrive-earliestBridge;
-        if(moveGap<ChordPlanner.CHUNK_MS && dist>Math.max(1,moveGap*view.getHeight()*.006))return false;
+        if(holdNote==null?dist>dragReach(moveGap):
+                moveGap<ChordPlanner.CHUNK_MS && dist>Math.max(1,moveGap*view.getHeight()*.006))return false;
         if(!bridgeClear(preAnchor,preTime,target,arrive))return false;
         if(!bridgeClear(target,arrive,target,start))return false;
         try{TapMod.segment(chart,view,targetPt,targetPt,arrive,start);}
@@ -882,23 +893,73 @@ final class ContactPlanner {
         }
         return true;
     }
-    private boolean bridgeSpeedOk(Point from,Point to,long gap){
-        return gap>=ChordPlanner.CHUNK_MS || Math.hypot(to.getX()-from.getX(),to.getY()-from.getY())<=Math.max(1,gap*view.getHeight()*.006);
+    private boolean bridgeSpeedOk(Point from,Point to,long gap,boolean hold){
+        double distance=Math.hypot(to.getX()-from.getX(),to.getY()-from.getY());
+        if(hold)return gap>=ChordPlanner.CHUNK_MS||distance<=Math.max(1,gap*view.getHeight()*.006);
+        // This limit is for the approach only. Never shorten the actual swipe.
+        return gap==0?distance<.01:gap>0&&distance<=dragReach(gap);
     }
     private long tryStrokeContinuation(Route r,Anchor base,Anchor preAnchor,long preTime,long bridgeFromTime,Anchor settlePreAnchor,long settlePreTime,long earliestBridge,Anchor[] candStroke,long start,long end,Note holdNote){
         Point to=candStroke[0].at(chart,start,view,bounds);
         Point bridgePt=preAnchor.at(chart,bridgeFromTime,view,bounds);
-        if(!bridgeSpeedOk(bridgePt,to,start-bridgeFromTime)
+        if(!bridgeSpeedOk(bridgePt,to,start-bridgeFromTime,holdNote!=null)
                 || !bridgeClear(preAnchor,preTime,candStroke[0],start)
                 || (holdNote!=null && !bridgeClear(candStroke[1],end,base,end+RED_TAIL_MS)))return Long.MIN_VALUE;
         if(redQuietWindow(r,preTime,preAnchor,start,to))return -1L;
         long arrive=start-RED_SETTLE_MS;
         if(canSettleAt(settlePreAnchor,settlePreTime,earliestBridge,candStroke[0],to,arrive,start,holdNote))return arrive;
+        // A tiny reverse bridge may fall entirely between two input samples.
+        // Until the previous swipe has settled, require reversal of the swipe
+        // itself as well as any approach the sampler might actually observe.
+        boolean recent=holdNote==null&&r.lastFlick!=Long.MIN_VALUE&&start-r.pulse<RED_SETTLE_MS;
+        if(recent){
+            Map.Entry<Long,Anchor> prev=r.keys.lowerEntry(r.pulse);
+            if(prev==null)return Long.MIN_VALUE;
+            Point p=prev.getValue().at(chart,prev.getKey(),view,bounds);
+            Point q=r.at(chart,r.pulse,view,bounds);
+            if(!reverseEnough(q.getX()-p.getX(),q.getY()-p.getY(),candStroke,start,end))return Long.MIN_VALUE;
+        }
         double[] v=approachVector(preTime,preAnchor,start,to);
+        if(!recent&&holdNote==null&&r.lastFlick!=Long.MIN_VALUE&&Math.hypot(v[0],v[1])<1e-3)
+            return Long.MIN_VALUE;
         return reverseEnough(v[0],v[1],candStroke,start,end)?-1L:Long.MIN_VALUE;
     }
     /** Ensure a continuing route resets velocity before swiping or strongly reverses incoming motion. */
     private long resolveContinuation(Route r,Anchor base,Anchor preAnchor,long preTime,long bridgeFromTime,Anchor settlePreAnchor,long settlePreTime,long earliestBridge,Anchor[] stroke,long start,long end,Note holdNote,Note red,Anchor[][] chosenOut){
+        if(holdNote==null&&r.lastFlick!=Long.MIN_VALUE){
+            Point from=preAnchor.at(chart,bridgeFromTime,view,bounds);
+            Point a=stroke[0].at(chart,start,view,bounds),b=stroke[1].at(chart,end,view,bounds);
+            double da=Math.hypot(a.getX()-from.getX(),a.getY()-from.getY());
+            double db=Math.hypot(b.getX()-from.getX(),b.getY()-from.getY());
+            boolean backwards=db<da;
+            Point nearest=backwards?b:a;
+            // Offset variation can shift two otherwise identical strokes a few
+            // pixels apart. Stay at the last endpoint, preserving the full new
+            // stroke vector, if the translated swipe still fits the judge band.
+            if(preAnchor.pin&&preAnchor.note.getType()==4
+                    &&bridgeSpeedOk(from,nearest,start-bridgeFromTime,false)){
+                Point far=backwards?a:b;
+                float dx=far.getX()-nearest.getX(),dy=far.getY()-nearest.getY();
+                // Within the same band, reverse from the existing endpoint
+                // instead of inserting a sub-frame jog to the default origin.
+                for(int direction=1;direction>=-1;direction-=2){
+                    if(direction<0&&start-r.pulse>=RED_SETTLE_MS)break;
+                    Point finish=new Point(from.getX()+direction*dx,from.getY()+direction*dy);
+                    if(bounds.x(finish.getX())!=finish.getX()||bounds.y(finish.getY())!=finish.getY())continue;
+                    Anchor[] linked={pixel(red,from),pixel(red,finish)};
+                    Point dest=linked[1].at(chart,end,view,bounds);
+                    if(!clearStroke(red,red,from,dest,start,end))continue;
+                    long link=tryStrokeContinuation(r,base,preAnchor,preTime,bridgeFromTime,
+                            settlePreAnchor,settlePreTime,earliestBridge,linked,start,end,null);
+                    if(link!=Long.MIN_VALUE){chosenOut[0]=linked;return link;}
+                }
+            }
+            if(backwards&&bridgeSpeedOk(from,b,start-bridgeFromTime,false)&&clearStroke(red,red,b,a,start,end)){
+                Anchor[] back={stroke[1],stroke[0]};
+                long link=tryStrokeContinuation(r,base,preAnchor,preTime,bridgeFromTime,settlePreAnchor,settlePreTime,earliestBridge,back,start,end,null);
+                if(link!=Long.MIN_VALUE){chosenOut[0]=back;return link;}
+            }
+        }
         long direct=tryStrokeContinuation(r,base,preAnchor,preTime,bridgeFromTime,settlePreAnchor,settlePreTime,earliestBridge,stroke,start,end,holdNote);
         if(direct!=Long.MIN_VALUE){chosenOut[0]=stroke;return direct;}
         // Without a stationary dwell, align candidate directions opposite incoming motion so FlickTracker re-arms.
@@ -911,9 +972,9 @@ final class ContactPlanner {
         if(reversed!=Long.MIN_VALUE)chosenOut[0]=rev;
         return reversed;
     }
-    private List<Route> mobileFlickRoutes(long start,long up,final Point targetPt){
+    private List<Route> mobileFlickRoutes(long beat,long start,long up,final Point targetPt){
         List<Route> cands=new ArrayList<>();
-        for(Route r:live)if(mobileFlick(r,start,up))cands.add(r);
+        for(Route r:live)if(mobileFlick(r,beat,start,up))cands.add(r);
         cands.sort((a,b)->{
             long fa=Math.max(a.free,a.pulse),fb=Math.max(b.free,b.pulse);
             long ia=Math.max(0,start-a.end),ib=Math.max(0,start-b.end);
@@ -930,10 +991,14 @@ final class ContactPlanner {
             if(route.head.getType()!=3 || time<route.start || time>Math.round(route.head.getEndSeconds()*1000))continue;
             Point contact=route.at(chart,time,view,bounds);
             if(!covered(red,time,contact)||!covered(route.head,time,contact))continue;
+            // A simultaneous hold needs one full 60 Hz sample before motion.
+            // Waiting 20 ms can put the first fast sample after the next two
+            // frames. Preserve the head and verify the complete shared stroke.
+            long firstMotion=route.start+(time==route.start?HOLD_FLICK_DOWN_MS:RED_DOWN_MS);
             for(int duration:new int[]{40,32,24}){
-                long start=Math.min(Math.max(time-duration/2,route.start+RED_DOWN_MS),route.end-duration);
+                long start=Math.min(Math.max(time-duration/2,firstMotion),route.end-duration);
                 long end=start+duration;
-                if(start<route.start+RED_DOWN_MS || start<=route.pulse || Math.abs(start+duration/2-time)>44)continue;
+                if(start<firstMotion || start<=route.pulse || Math.abs(start+duration/2-time)>44)continue;
                 long approach=Math.max(route.start,Math.max(route.pulse,start-RED_TAIL_MS));
                 long back=Math.min(route.end,end+RED_TAIL_MS);
                 Anchor base=route.anchor(start);
@@ -946,7 +1011,20 @@ final class ContactPlanner {
                         approach,proposed,start,end,route.head,red,chosen);
                 if(settle==Long.MIN_VALUE)continue;
                 if(back>end && !bridgeClear(chosen[0][1],end,exit,back))continue;
-                if(start==route.start+RED_DOWN_MS && !route.keys.firstEntry().getValue().precise){
+                // A HOLD can end on the exact flick beat. A frame sampled
+                // just after that beat must still see the swipe. Reserve the
+                // extra contact only if the endpoint stays safe and in range.
+                long release=Math.max(route.end,time+RED_TAIL_MS);
+                if(release>route.end){
+                    Anchor tail=chosen[0][1];
+                    if(end!=route.end||!room(route,route.end,release,false)
+                            ||!bridgeClear(tail,end,tail,release))continue;
+                    Point last=tail.at(chart,end,view,bounds);
+                    boolean inBand=true;
+                    for(long at=end;at<release;at++)if(!covered(red,at,last)){inBand=false;break;}
+                    if(!inBand)continue;
+                }
+                if(start==firstMotion && !route.keys.firstEntry().getValue().precise){
                     // Protect the original down. A tap head cannot migrate before it settles.
                     Point down=route.at(chart,route.start,view,bounds);
                     Point first=chosen[0][0].at(chart,start,view,bounds);
@@ -954,8 +1032,13 @@ final class ContactPlanner {
                 }
                 route.keys.subMap(approach,false,back,true).clear();
                 route.keys.put(approach,before);
-                placeStroke(route,chosen[0],start,end);
+                placeStroke(route,chosen[0],time,start,end);
                 if(back>end)route.keys.put(back,exit);
+                if(release>route.end){
+                    extend(route,release);
+                    route.keys.put(release,chosen[0][1]);
+                    back=release;
+                }
                 route.pulse=back;
                 route.uses++;
                 return true;
@@ -970,36 +1053,42 @@ final class ContactPlanner {
         // contact that can start and move during the actual judgement window.
         for(int[] delays:new int[][]{{6,0,12,-12,24,-24},{36,-36}})
         for(int[] durations:new int[][]{{40,48},{32,24}})
-        for(boolean fresh:new boolean[]{false,true})for(int delay:delays)for(int duration:durations){
+        for(int pass=0;pass<3;pass++)for(int delay:delays)for(int duration:durations){
             TapMod.checkPlanningCancelled();
             long start=hit+delay-duration/2,end=start+duration;
+            // Prefer a timely link, then a new finger. Keep late links as a
+            // fallback for a full screen or a blocked new DOWN.
+            boolean fresh=pass==1;
+            if(!fresh&&(pass==2)!=(start>hit-RED_ONSET_LEAD_MS))continue;
             long down=start-RED_DOWN_MS,up=end+RED_TAIL_MS;
             // If no route meets mobile's time/capacity/noise prerequisites,
             // every possible own-note stroke would be discarded immediately.
             // Skip that whole search, retaining the same later fresh attempts.
-            if(!fresh&&!mayFlick(start,up)||fresh&&!room(null,down,up,false))continue;
+            if(!fresh&&!mayFlick(hit,start,up)||fresh&&!room(null,down,up,false))continue;
             Anchor base=new Anchor(n);Anchor[] stroke=stroke(base,n,start,end);
             if(stroke==null)continue;
             if(!fresh){
                 Point defaultTo=stroke[0].at(chart,start,view,bounds);
                 Anchor[][] out=new Anchor[1][];
-                for(Route cand:mobileFlickRoutes(start,up,defaultTo)){
+                for(Route cand:mobileFlickRoutes(hit,start,up,defaultTo)){
                     long free=Math.max(cand.free,cand.pulse),preT=cand.keys.lastKey();
                     Anchor preA=cand.keys.lastEntry().getValue();
                     long settle=resolveContinuation(cand,base,preA,preT,free,preA,preT,free,stroke,start,end,null,n,out);
                     if(settle==Long.MIN_VALUE)continue;
                     extend(cand,up);cand.uses++;
                     if(settle>=0)cand.keys.put(settle,out[0][0]);
-                    placeStroke(cand,out[0],start,end);cand.free=end;cand.pulse=end;return;
+                    placeStroke(cand,out[0],hit,start,end);cand.free=end;cand.pulse=end;return;
                 }
                 continue;
             }
-            if(!room(null,down,up,false))continue;
-            Point at=stroke[0].at(chart,down,view,bounds);
-            try{TapMod.segment(chart,view,at,at,down,start);}
-            catch(TapMod.NoSafePoint blocked){continue;}
-            Route r=create(n,specialDown(stroke[0],down,start),down,up);
-            placeStroke(r,stroke,start,end);r.free=end;r.pulse=end;return;
+            SpecialEntry entry=flickDown(stroke[0],start,up);
+            if(entry==null)continue;
+            Route r=create(n,entry.best,entry.start,up);
+            if(entry.best!=stroke[0]){
+                r.keys.put(entry.quietEnd,entry.best);
+                r.keys.put(entry.arrival,stroke[0]);
+            }
+            placeStroke(r,stroke,hit,start,end);r.free=end;r.pulse=end;return;
         }
         conflict(n,"no legal flick path or free contact");
     }
@@ -1053,14 +1142,15 @@ final class ContactPlanner {
     }
     private boolean acceptsDrag(Route route,long noteTime){
         // A HOLD is already down independently. Never extend or reposition it for a drag.
-        if(route.head.getType()==3)return profile.catchDrags;
+        if(route.head.getType()==3)return profile.catchDrags&&noteTime<=Math.round(route.head.getEndSeconds()*1000);
         if(route.lastDrag!=Long.MIN_VALUE){
             long gap=noteTime-route.lastDrag;
             return profile.connectDrags && gap>=0 && gap<=profile.gapMs;
         }
         // A still-active tap or flick can cover a chord. Once released, do not
         // revive it from a distant beat to avoid a new DOWN.
-        return noteTime<=route.end || profile.combineShots && noteTime-hit(route.head)<=profile.gapMs;
+        long previous=route.lastFlick!=Long.MIN_VALUE?route.lastFlick:hit(route.head);
+        return noteTime<=route.end || profile.combineShots && noteTime-previous<=profile.gapMs;
     }
     private double dragReach(long available){
         return Math.min(Math.min(view.getHeight()*profile.distance,keyWidth()*1.45),
@@ -1106,6 +1196,17 @@ final class ContactPlanner {
         long free=Math.max(route.free,route.pulse);
         if(t<free || !room(route,route.end,until+1,true))return null;
         Point from=route.at(chart,free,view,bounds),to=arrival.at(chart,t,view,bounds);
+        Anchor previous=route.keys.lastEntry().getValue();
+        if(route.lastFlick!=Long.MIN_VALUE&&previous.pin&&previous.note.getType()==4){
+            // A nearby yellow can sit on the outgoing swipe's endpoint.
+            // Avoid a rapid return to the judge line just to reach its center.
+            boolean covers=true;
+            for(long at=t;at<=until;at++){
+                if(!covered(arrival.note,at,from)){covers=false;break;}
+            }
+            if(covers&&bridgeClear(previous,route.keys.lastKey(),previous,until))
+                return new DragChoice(pixel(arrival.note,from).certified(),route,until,19);
+        }
         double distance=Math.hypot(to.getX()-from.getX(),to.getY()-from.getY());
         if(distance>dragReach(t-free))return null;
         if(!bridgeClear(route.keys.lastEntry().getValue(),route.keys.lastKey(),arrival,t))return null;
@@ -1219,7 +1320,7 @@ final class ContactPlanner {
                 Route route=choice.route;
                 Anchor arrival=choice.arrival;
                 if(route==null){
-                    DragEntry entry=dragDown(arrival,t,until);
+                    SpecialEntry entry=dragDown(arrival,t,until);
                     boolean exposed=count==1&&(entry==null||entry.bestRisk>0);
                     DragChoice extension=exposed?continueYellow(arrival,candidates,active,t,until):null;
                     if(extension!=null){

@@ -12,8 +12,8 @@ from run_r16 import ROOT, compile_to, cp, run
 
 
 def check_upgrades(app, archive, index, work):
-    expected = {"assets/touch-v9/" + desc["fingerprint"] + ".gz" for desc in index["entries"].values()}
-    names = [n for n in app.namelist() if n.startswith("assets/touch-v9/")]
+    expected = {"assets/touch-v10/" + desc["fingerprint"] + ".gz" for desc in index["entries"].values()}
+    names = [n for n in app.namelist() if n.startswith("assets/touch-v10/")]
     assert len(names) == len(expected) == len(index["entries"]) and set(names) == expected
     shard = None
     for key, desc in sorted(index["entries"].items(), key=lambda item: (item[1]["shard"],item[1]["offset"])):
@@ -24,18 +24,31 @@ def check_upgrades(app, archive, index, work):
         offset = desc["offset"]
         original = gzip.decompress(block[offset:offset+desc["length"]])
         start = 114 + struct.unpack_from(">I",original,74)[0]
-        delta = gzip.decompress(app.read("assets/touch-v9/"+desc["fingerprint"]+".gz"))
+        delta = gzip.decompress(app.read("assets/touch-v10/"+desc["fingerprint"]+".gz"))
         magic, old, new = struct.unpack_from(">4sII",delta)
-        assert magic == b"PTD1" and len(original)-start == old and len(delta)-12 == new
-        value = int.from_bytes(original[start:start+new],"little") ^ int.from_bytes(delta[12:],"little")
-        tracks = value.to_bytes(new,"little")
-        assert tracks[76:].startswith(b"gesture-clearance-v9|") and tracks[10:74].decode() == desc["fingerprint"]
+        assert magic == b"PTD2" and len(original)-start == old and 64 <= new <= 40 * 1024**2
+        p, cursor, tracks = 12, start, bytearray()
+        while p < len(delta):
+            skip, size = struct.unpack_from(">ii", delta, p)
+            p += 8
+            cursor += skip
+            assert skip >= 0 and cursor <= len(original) and 0 < abs(size) <= new - len(tracks)
+            if size > 0:
+                assert cursor + size <= len(original)
+                tracks.extend(original[cursor:cursor+size])
+                cursor += size
+            else:
+                assert p - size <= len(delta)
+                tracks.extend(delta[p:p-size])
+                p -= size
+        assert len(tracks) == new and p == len(delta)
+        assert tracks[76:].startswith(b"gesture-clearance-v10|") and tracks[10:74].decode() == desc["fingerprint"]
         assert hashlib.sha256(memoryview(tracks)[:-32]).digest() == tracks[-32:]
         if work:
             compiled = gzip.decompress((work / "members" / (key+".ptg.gz")).read_bytes())
             assert compiled[:110] == original[:110] and compiled[114:start] == original[114:start]
             assert compiled[start:] == tracks
-    print(f"PASS verified all {len(expected)} v9 upgrades from the signed APK")
+    print(f"PASS verified all {len(expected)} v10 upgrades from the signed APK")
 
 
 def export_reference(apk, pack, output, device=()):
@@ -88,7 +101,7 @@ def main():
         if not args.previous or not args.device_tracks or args.reference_tracks.resolve() == args.device_tracks.resolve():
             parser.error("--reference-tracks requires --previous and a separate --device-tracks path")
         export_reference(args.previous.resolve(), pack, args.reference_tracks.resolve(), device)
-    check_identity(apk, "1.0.6-rc1", 11014, {})
+    check_identity(apk, "1.0.6", 11016, {})
     if args.previous:
         check_identity(args.previous.resolve(), "1.0.5", 11013, {})
     with ZipFile(apk) as app, ZipFile(pack) as archive:
@@ -111,14 +124,17 @@ def main():
         models, tests = work/"models", work/"tests"
         compile_to(models,api,*sorted((ROOT/"patch/tests/mock").rglob("*.java")))
         host = cp(tests,models,api)
-        checks = ["GesturePriorityRegression","YellowGapRegression","PlannerVersionRegression",
+        checks = ["GesturePriorityRegression","YellowGapRegression","FlickGapRegression","PlannerVersionRegression",
                   "CloudTrackUpdateRegression","DispatchClearanceRegression"]
         if args.replay:
             checks.append("PortableHandoffRegression")
+        native = ["r17/NoiseImportRegression", "r20/NativeImportPreparationRegression", "r20/PreparedStoreRegression",
+                  "r20/PhiraSourceReuseRegression"]
         compile_to(tests,host,"patch/tests/cloud/OfflineCloudPackRegression.java","patch/tests/cloud/FeijipanRangeRegression.java",
+                   "patch/tests/src/Regression.java", *["patch/tests/"+test+".java" for test in native],
                    *(["patch/tools/touch_lab/DispatchProbe.java"] if args.dispatch_tracks else []),
                    *["patch/tests/planner/"+name+".java" for name in checks])
-        for name in checks:
+        for name in checks + [test.split("/")[-1] for test in native]:
             run("java","-Dfile.encoding=UTF-8","-Xmx650m","-Djava.io.tmpdir="+tmp,"-cp",host,"io.github.phiscript.input."+name,
                 *([args.replay.resolve()] if name=="PortableHandoffRegression" else []), timeout=900)
         props=[*device,"-Dphiscript.chapter="+str(ROOT/"patch/tools/touch_lab/chapter9.json")]
@@ -137,7 +153,7 @@ def main():
                     args.device_tracks.resolve(),ROOT/"patch/tools/touch_lab/chapter9.json",output,timeout=1200)
         run("java","-Dfile.encoding=UTF-8","-Xmx650m","-Djava.io.tmpdir="+tmp,"-cp",host,
             "io.github.phiscript.assets.FeijipanRangeRegression",pack,timeout=900)
-    print("PASS signed 1.0.6-rc1 APK cloud/offline integration")
+    print("PASS signed 1.0.6 APK cloud/offline integration")
 
 
 if __name__ == "__main__":

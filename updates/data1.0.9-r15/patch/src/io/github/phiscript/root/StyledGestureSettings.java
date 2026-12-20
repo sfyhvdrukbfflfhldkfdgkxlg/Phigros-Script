@@ -31,8 +31,8 @@ public final class StyledGestureSettings {
         // Overview banner
         form.addView(UiDesign.stateBanner(activity, UiDesign.TONE_ACCENT,
                 UiDesign.words("手势与多触点规则", "Gesture & multitouch behavior"),
-                UiDesign.words("相邻黄键默认在 70 毫秒内沿轨迹连接。超过间隔会重新按下，已在判定范围内的长按可以继续接黄键。Root 和无障碍共用同一套触点。",
-                        "Yellow notes can share a touch up to 70 ms apart by default. Longer gaps start a new touch. A held note can still catch yellow notes in range. Root and Accessibility use the same plan.")),
+                UiDesign.words("相邻黄键、红键默认在 70 毫秒内尝试共用触点。间隔过长、距离过远或途中有噪域时会重新按下。红键保留独立的滑动动作。",
+                        "Yellow and red notes can share a touch up to 70 ms apart by default. Longer gaps, distant notes or unsafe paths start a new touch. Each red note keeps its own swipe.")),
                 new LinearLayout.LayoutParams(-1, -2));
 
         // Section 1: Gesture linking switches
@@ -41,7 +41,7 @@ public final class StyledGestureSettings {
         strategyCard.addView(UiDesign.divider(activity));
         Switch catches = UiDesign.switchRow(activity, strategyCard, UiDesign.words("允许长按接住黄键", "Catch yellow notes with active holds"), prefs.flag("gesture_catch_drags", true));
         strategyCard.addView(UiDesign.divider(activity));
-        Switch flicks = UiDesign.switchRow(activity, strategyCard, "连续红键保持触点，来回滑动", prefs.flag("gesture_connect_flicks", true));
+        Switch flicks = UiDesign.switchRow(activity, strategyCard, UiDesign.words("连接相邻红键，逐个滑动", "Link nearby red notes with individual swipes"), prefs.flag("gesture_connect_flicks", true));
         strategyCard.addView(UiDesign.divider(activity));
         Switch combos = UiDesign.switchRow(activity, strategyCard, "蓝键后接红键或黄键：点按后滑动", prefs.flag("gesture_combine_shots", true));
         strategyCard.addView(UiDesign.divider(activity));
@@ -50,14 +50,14 @@ public final class StyledGestureSettings {
 
         // Section 2: Linking thresholds
         LinearLayout linkCard = UiDesign.sectionCard(activity, UiDesign.words("连接阈值", "LINK THRESHOLDS"));
-        EditText gap = UiDesign.formField(activity, linkCard, UiDesign.words("黄键最大间隔（20～300 毫秒）", "Maximum yellow note gap (20–300 ms)"),
+        EditText gap = UiDesign.formField(activity, linkCard, UiDesign.words("黄键、红键最大间隔（20～300 毫秒）", "Maximum yellow and red gap (20–300 ms)"),
                 prefs.text("gesture_link_gap_ms", "70"), "70", InputType.TYPE_CLASS_NUMBER);
-        EditText distance = UiDesign.formField(activity, linkCard, UiDesign.words("黄键移动距离上限 / 玩法高度（0.01～0.50）", "Maximum yellow travel / play area height (0.01–0.50)"),
+        EditText distance = UiDesign.formField(activity, linkCard, UiDesign.words("黄键、红键连接距离上限 / 玩法高度（0.01～0.50）", "Maximum link distance / play area height (0.01–0.50)"),
                 prefs.text("gesture_link_distance", "0.12"), "0.12",
                 InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         linkCard.addView(UiDesign.text(activity, UiDesign.words(
-                "按谱面时间计算间隔。云端预计算谱库使用默认值，修改参数后请在本地重新计算触点。",
-                "Gaps use chart time. Cloud plans use the defaults. Recalculate locally after changing these settings."),
+                "间隔按谱面时间计算，距离只限制两键之间的移动。云端谱库使用默认值，修改后请在本地重新计算触点。",
+                "Gaps use chart time. The distance limit applies only between notes. Cloud plans use the defaults. Recalculate locally after changing these settings."),
                 12, p.inkSecondary, false), UiDesign.space(activity, -1, -2, 8));
         form.addView(linkCard, UiDesign.space(activity, -1, -2, 12));
 

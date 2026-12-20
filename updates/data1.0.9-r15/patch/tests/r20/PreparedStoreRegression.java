@@ -128,7 +128,7 @@ public final class PreparedStoreRegression {
         File original=caches(c)[0];
         byte[] archive=Files.readAllBytes(original.toPath());
         Chart imported=chart();
-        PreparedChartStore.afterPhiraLoad(c,null,"id",imported,source);
+        PreparedChartStore.afterPhiraLoad(c,imported,PreparedChartStore.digest(source));
         int before=calls;
         PreparedChartStore.ensure(c,imported,PROFILE,V,B,null);
         ok(calls>before && caches(c).length==2,"old Phira contacts served after engine change");

@@ -136,6 +136,52 @@ public final class NoiseGestureRegression {
         }
         System.out.println("Independent 720 composed-gap searches: "+((System.nanoTime()-started)/1000000)+" ms");
     }
+    // Compare the dense broad phase with small groups that take the original
+    // exact route. Exercise both sides of cell, activation and frame boundaries.
+    private static void denseGeometry()throws Exception{
+        Random random=new Random(170912);
+        JSONObject[] shapes=new JSONObject[155];
+        for(int i=0;i<shapes.length;i++){
+            double x=random.nextDouble()*1120-60,y=random.nextDouble()*690-45;
+            double width=4+random.nextDouble()*53,height=3+random.nextDouble()*69;
+            JSONObject shape=rect(x,y,x+width,y+height,false);
+            if(i%5==0)shape.put("enableTime",.5).put("disableTime",.671875);
+            if(i%3==0)shape.put("rotateEvents",new JSONArray()
+                    .put(new JSONObject().put("time",.3).put("rotation",0).put("anchor",xy(.5,.5)))
+                    .put(new JSONObject().put("time",.8).put("rotation",155).put("anchor",xy(.5,.5))));
+            if(i%4==0)shape.put("moveEvents",new JSONArray().put(move(.42,.05)).put(move(.72,.99)));
+            if(i%7==0)shape.put("scaleEvents",new JSONArray()
+                    .put(new JSONObject().put("time",.45).put("scale",xy(0,.8)))
+                    .put(new JSONObject().put("time",.65).put("scale",xy(1.3,-1))));
+            shapes[i]=shape;
+        }
+        Point up=new Point(0,1);
+        Chart dense=chart(up,shapes);
+        Chart[] groups=new Chart[5];
+        for(int i=0;i<groups.length;i++)groups[i]=chart(up,Arrays.copyOfRange(shapes,i*31,i*31+31));
+        double[] edges={Math.nextDown(.5),.5,Math.nextUp(.5),Math.nextDown(.671875),.671875,.72};
+        for(int i=0;i<700;i++){
+            double time=i%4==0?edges[i/4%edges.length]:.32+random.nextDouble()*.53;
+            Point p=i%3==0?new Point(1000f*(i%25)/24,600f*((i/25)%25)/24):
+                    new Point(random.nextInt(1050)-25,random.nextInt(650)-25);
+            Point q=new Point(random.nextInt(1000),random.nextInt(600));
+            float dx=q.getX()-p.getX(),dy=q.getY()-p.getY();
+            boolean hard=false,soft=false;
+            List<Double> expected=new ArrayList<>(),actual=new ArrayList<>();
+            boolean rejected=!BlockAreaSet.mayTouchPath(dense,V,p,q,time,time+.004);
+            for(Chart group:groups){
+                hard|=BlockAreaSet.touchesNoise(group,V,p,time);
+                soft|=BlockAreaSet.nearNoise(group,V,p,time);
+                BlockAreaSet.cuts(group,V,p,dx,dy,time,0,1,expected);
+                if(rejected)ok(!BlockAreaSet.crossesTranslation(group,V,p,q,time,time+.004),"culled intersection");
+            }
+            ok(hard==BlockAreaSet.touchesNoise(dense,V,p,time),"lost footprint");
+            ok(soft==BlockAreaSet.nearNoise(dense,V,p,time),"lost clearance margin");
+            BlockAreaSet.cuts(dense,V,p,dx,dy,time,0,1,actual);
+            Collections.sort(actual);Collections.sort(expected);
+            ok(actual.equals(expected),"different cuts on ray "+i);
+        }
+    }
     private static void gestureRoutes()throws Exception{
         for(int type:new int[]{2,4}){
             for(boolean crossed:new boolean[]{false,true}){
@@ -145,17 +191,18 @@ public final class NoiseGestureRegression {
                 BlockAreaSet.capture(new JSONObject().put("blockAreaList",new JSONArray().put(area)));BlockAreaSet.bind(chart);
                 GesturePlan plan=ContactPlanner.build(chart,V,B,new GestureProfile(true,70,.12f,true,true,true));
                 ok(plan.unavailableNotes==0,"missed eligible note");
-                // A 180 ms yellow gap always needs a new contact, even without a barrier.
-                ok(plan.events.size()==(type==2||crossed?2:1),"unexpected gesture continuity for type "+type+" barrier="+crossed+" count="+plan.events.size());
+                // With the 70 ms profile a 180 ms gap must split for either color.
+                ok(plan.events.size()==2,"unexpected gesture continuity for type "+type+" barrier="+crossed+" count="+plan.events.size());
                 if(type==4)ok(plan.hasFlickPath(plan.events.get(plan.events.size()-1)),"red movement was lost");
-                if(type==2){
+                {
                     // This bridge fits the default 70 ms, speed and distance limits.
-                    List<Note> close=Arrays.asList(new Note(0,2,.5,.5,470,1,0,true,0),new Note(1,2,.57,.57,530,1,0,true,0));
+                    List<Note> close=Arrays.asList(new Note(0,2,.5,.5,470,1,0,true,0),new Note(1,type,.57,.57,530,1,0,true,0));
                     Chart near=Chart.Companion.fromNative$app_debug(close,0,(n,t,v)->new Point((float)n.getPositionX(),300),(n,t,v)->new Point(0,1));
                     JSONObject wall=crossed?rect(490,-100,510,700,false):rect(10,10,20,20,false);
                     BlockAreaSet.capture(new JSONObject().put("blockAreaList",new JSONArray().put(wall)));BlockAreaSet.bind(near);
                     GesturePlan shortRun=ContactPlanner.build(near,V,B,GestureProfile.read(null));
-                    ok(shortRun.unavailableNotes==0 && shortRun.events.size()==(crossed?2:1),"unsafe or missing short yellow bridge");
+                    ok(shortRun.unavailableNotes==0 && shortRun.events.size()==(crossed?2:1),"short bridge, type="+type+" barrier="+crossed);
+                    if(type==4)ok(shortRun.hasFlickPath(shortRun.events.get(shortRun.events.size()-1)),"lost short flick");
                 }
             }
         }
@@ -178,7 +225,7 @@ public final class NoiseGestureRegression {
     }
     public static void main(String[] args)throws Exception{
         AppSettings.values.put("tapmod_enabled","false");AppSettings.values.put("tap_noise_avoid","true");AppSettings.values.put("tap_noise_clock_guard_ms","0");TapMod.init(new Context());
-        basic();centeredVariation();continuityAndBand();movingAndGuard();independentIntervals();gestureRoutes();signature();
+        basic();centeredVariation();continuityAndBand();movingAndGuard();independentIntervals();denseGeometry();gestureRoutes();signature();
         System.out.println("PASS "+checks+" noise gesture checks: composed XOR/parity, large-mask gap centers, single-area clearance, narrow gaps, moving guards, reachable holds, legal rotated bands, independent interval oracle and preparation cache inputs.");
     }
 }

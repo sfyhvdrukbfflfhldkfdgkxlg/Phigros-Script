@@ -28,7 +28,7 @@ V5_BASE = "https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/
 SHARD_SIZE = 15 * 1024 * 1024
 TRAJECTORY_VERSION = 5
 V5_POLICY = "gesture-clearance-v8"
-POLICY = "gesture-clearance-v9"
+POLICY = "gesture-clearance-v10"
 SETTINGS = POLICY.encode("ascii") + b"|true|true|0x1.18p5|0x1.8p2|0x1.f4p10|4|12|true|true|portable1"
 
 

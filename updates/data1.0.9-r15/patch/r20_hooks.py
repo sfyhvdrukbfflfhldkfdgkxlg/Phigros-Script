@@ -11,19 +11,39 @@ def apply(root):
         path.write_text(result,encoding='utf-8')
     def phira(text):
         def load(method):
+            # v4 is the record fingerprint at the successful checksum branch.
+            # v7 is free after the bounded read, including the fallback parse.
+            method=replace_once(method,'    if-eqz v3, :cond_6\n\n    .line 47','''    if-eqz v3, :cond_6
+
+    move-object v7, v4
+    invoke-static {v7}, Lio/github/phiscript/input/PreparedChartStore;->takeVerifiedPhira(Ljava/lang/String;)Lio/github/phiscript/engine/Chart;
+    move-result-object v3
+    if-nez v3, :verified_chart
+
+    .line 47''')
             return replace_once(method,'    move-result-object v3\n    :try_end_2','''    move-result-object v3
+    :verified_chart
     iget-object v4, p0, Lio/github/phiscript/assets/PhiraLibrary;->context:Landroid/content/Context;
-    invoke-static {v4, p0, p1, v3, v2}, Lio/github/phiscript/input/PreparedChartStore;->afterPhiraLoad(Landroid/content/Context;Lio/github/phiscript/assets/PhiraLibrary;Ljava/lang/String;Lio/github/phiscript/engine/Chart;[B)V
+    invoke-static {v4, v3, v7}, Lio/github/phiscript/input/PreparedChartStore;->afterPhiraLoad(Landroid/content/Context;Lio/github/phiscript/engine/Chart;Ljava/lang/String;)V
     :try_end_2''')
         return edit_method(text,'.method public final declared-synchronized load(Ljava/lang/String;)Lio/github/phiscript/engine/Chart;',load)
     edit('PhiraLibrary',phira)
     def companion(text):
         def imported(method):
+            method=replace_once(method,'    .locals 30','    .locals 31')
+            method=replace_once(method,'    monitor-enter p0','''    new-instance v0, Lio/github/phiscript/input/PreparedChartStore$ImportedCharts;
+    invoke-direct {v0}, Lio/github/phiscript/input/PreparedChartStore$ImportedCharts;-><init>()V
+    move-object/16 v30, v0
+    monitor-enter p0''')
+            method=replace_once(method,'    .local v8, "digest":Ljava/lang/String;','''    .local v8, "digest":Ljava/lang/String;
+    move-object/from16 v15, v30
+    invoke-virtual {v15, v8}, Lio/github/phiscript/input/PreparedChartStore$ImportedCharts;->record(Ljava/lang/String;)V''')
             return replace_once(method,'    monitor-exit p0\n\n    return-object v0','''    monitor-exit p0
     move-object/from16 v1, v24
     invoke-static {v1}, Lio/github/phiscript/assets/PhiraLibrary$Companion;->preparedBatch(Ljava/util/List;)Ljava/util/Map;
     move-result-object v1
-    invoke-static {v5, v0, v1}, Lio/github/phiscript/input/PreparedChartStore;->afterPhiraImport(Landroid/content/Context;Lio/github/phiscript/assets/PhiraLibrary;Ljava/util/Map;)V
+    move-object/from16 v2, v30
+    invoke-static {v5, v0, v1, v2}, Lio/github/phiscript/input/PreparedChartStore;->afterPhiraImport(Landroid/content/Context;Lio/github/phiscript/assets/PhiraLibrary;Ljava/util/Map;Lio/github/phiscript/input/PreparedChartStore$ImportedCharts;)V
 
     return-object v0''')
         text=edit_method(text,'.method public final declared-synchronized importFiles(Landroid/content/Context;Ljava/util/List;Lkotlin/jvm/functions/Function1;)Lio/github/phiscript/assets/PhiraLibrary;',imported)

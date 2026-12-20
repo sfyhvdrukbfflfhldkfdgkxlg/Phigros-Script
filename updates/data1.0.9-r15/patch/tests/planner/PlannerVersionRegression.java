@@ -29,21 +29,27 @@ public final class PlannerVersionRegression {
         if(ByteBuffer.wrap(a).getInt(4)!=5)throw new AssertionError("cache version");
         GesturePlan.decodePrepared(chart(),PROFILE,VIEW,BOUNDS,a,ID);
         int start=10+ID.length()+2;
-        String policy="gesture-clearance-v9";
+        String policy="gesture-clearance-v10";
         if(!new String(b,start,policy.length(),"US-ASCII").equals(policy))throw new AssertionError("wrong planner policy");
-        b[start+policy.length()-1]='8';
+        // v9 has a one-byte shorter writeUTF header payload.
+        int tail=start+policy.length();
+        b[tail-2]='9';
+        System.arraycopy(b,tail,b,tail-1,b.length-tail);
+        b=Arrays.copyOf(b,b.length-1);
+        ByteBuffer header=ByteBuffer.wrap(b);
+        header.putShort(start-2,(short)(header.getShort(start-2)-1));
         java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
         sha.update(b,0,b.length-32);
         System.arraycopy(sha.digest(),0,b,b.length-32,32);
         try{
             GesturePlan.decodePrepared(chart(),PROFILE,VIEW,BOUNDS,b,ID);
-            throw new AssertionError("accepted stale v8 policy with a valid checksum");
+            throw new AssertionError("accepted stale v9 policy with a valid checksum");
         }catch(IOException expected){ }
         ByteBuffer.wrap(a).putInt(4,4);
         try{
             GesturePlan.decodePrepared(chart(),PROFILE,VIEW,BOUNDS,a,ID);
             throw new AssertionError("v4 accepted");
         }catch(IOException expected){ }
-        System.out.println("PASS deterministic v5 round trip, stale v8 policy and v4 rejection");
+        System.out.println("PASS deterministic v5 round trip, stale v9 policy and v4 rejection");
     }
 }

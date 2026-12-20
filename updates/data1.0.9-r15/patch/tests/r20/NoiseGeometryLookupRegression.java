@@ -5,7 +5,7 @@ import java.util.*;
 import org.json.*;
 
 /** Exact-key hash eviction is checked against independent analytic transforms,
- * including a deliberately wrapping collision cluster larger than the ring. */
+ * including a collision cluster much larger than the entire cache. */
 public final class NoiseGeometryLookupRegression {
     private static int checks;
     private static void ok(boolean b,String why){checks++;if(!b)throw new AssertionError(why);}
@@ -26,10 +26,14 @@ public final class NoiseGeometryLookupRegression {
         double dx=(cx-.3)*aspect,dy=cy-.6,centerX=.3+(dx*cos-dy*sin)/aspect+f*.1,centerY=.6+dx*sin+dy*cos-f*.2;
         dx=(x-centerX)*aspect;dy=y-centerY;return new double[]{centerX,centerY,.5+(dx*cos+dy*sin)/aspect/sx,.5+(-dx*sin+dy*cos)/sy};
     }
+    private static int slot(double t,double aspect){
+        long bits=Double.doubleToLongBits(t)^Long.rotateLeft(Double.doubleToLongBits(aspect),17);
+        return (int)((bits*0x9e3779b97f4a7c15L)>>>60);
+    }
     public static void main(String[] args)throws Exception{
-        Object area=area();Class<?> type=area.getClass();Method hash=method(type,"geometryHash",long.class,long.class),center=method(type,"center",double.class,double.class),local=method(type,"local",double.class,double.class,double.class,double.class),covers=method(type,"covers",double.class,double.class,double.class,double.class,double.class),geometry=method(type,"geometry",double.class,double.class);
+        Object area=area();Class<?> type=area.getClass();Method center=method(type,"center",double.class,double.class),local=method(type,"local",double.class,double.class,double.class,double.class),covers=method(type,"covers",double.class,double.class,double.class,double.class,double.class),geometry=method(type,"geometry",double.class,double.class);
         Random random=new Random(382516);List<double[]> collision=new ArrayList<>();double[] aspects={.25,.75,1,16.0/9,4};
-        while(collision.size()<192){double t=.001+random.nextDouble()*9.998,aspect=aspects[random.nextInt(aspects.length)];if((Integer)hash.invoke(null,Double.doubleToLongBits(t),Double.doubleToLongBits(aspect))==250)collision.add(new double[]{t,aspect});}
+        while(collision.size()<192){double t=.001+random.nextDouble()*9.998,aspect=aspects[random.nextInt(aspects.length)];if(slot(t,aspect)==15)collision.add(new double[]{t,aspect});}
         for(int round=0;round<12;round++){
             Collections.shuffle(collision,random);
             for(double[] query:collision){
@@ -38,13 +42,22 @@ public final class NoiseGeometryLookupRegression {
                 near(actual[0],expected[2],"collision local X");near(actual[1],expected[3],"collision local Y");
                 boolean blocked=expected[2]>=.2-1e-8&&expected[2]<=.8+1e-8&&expected[3]>=.3-1e-8&&expected[3]<=.7+1e-8;
                 ok((Boolean)covers.invoke(area,x,y,t,aspect,0.)==blocked,"fused covers changed local-space coverage");
-                Object exact=geometry.invoke(area,t,aspect),adjacent=geometry.invoke(area,Math.nextUp(t),Math.nextUp(aspect));
+                Object exact=geometry.invoke(area,t,aspect);
+                ok(exact==geometry.invoke(area,t,aspect),"identical key missed its cached transform");
+                ok(((Object[])field(type,"geometries").get(area))[15]==exact,"collision did not replace the old value");
+                Object adjacent=geometry.invoke(area,Math.nextUp(t),Math.nextUp(aspect));
                 ok(field(exact.getClass(),"time").getLong(exact)==Double.doubleToLongBits(t),"exact timestamp was aliased");
                 ok(field(adjacent.getClass(),"time").getLong(adjacent)==Double.doubleToLongBits(Math.nextUp(t)),"adjacent timestamp was rounded");
                 ok(field(adjacent.getClass(),"aspect").getLong(adjacent)==Double.doubleToLongBits(Math.nextUp(aspect)),"adjacent aspect was rounded");
             }
-            Object[] ring=(Object[])field(type,"geometries").get(area);int[] lookup=(int[])field(type,"geometryLookup").get(area);ok(ring.length==96&&lookup.length==256,"bounded cache allocation changed");
-            Set<Integer> slots=new HashSet<>();for(int slot:lookup)if(slot!=0)ok(slot>0&&slot<=96&&slots.add(slot),"hash slot duplicated or outside retained ring");ok(slots.size()==96,"ring eviction lost a lookup entry");
+            Object[] table=(Object[])field(type,"geometries").get(area);
+            ok(table.length==16,"unexpected geometry retention");
+            for(int i=0;i<table.length;i++)if(table[i]!=null){
+                Object pose=table[i];
+                double t=Double.longBitsToDouble(field(pose.getClass(),"time").getLong(pose));
+                double a=Double.longBitsToDouble(field(pose.getClass(),"aspect").getLong(pose));
+                ok(slot(t,a)==i&&geometry.invoke(area,t,a)==pose,"misplaced cache key");
+            }
         }
         // Compare the fused boolean path directly with the preserved original
         // local-array operations at transformed epsilon boundaries as well.
@@ -56,6 +69,6 @@ public final class NoiseGeometryLookupRegression {
                 ok((Boolean)covers.invoke(area,x,y,t,aspect,0.)==legacy,"fused cover differed at transformed epsilon boundary");
             }
         }
-        System.out.println("PASS "+checks+" exact geometry lookup checks: wrapping hash collisions, repeated 96-entry eviction, five aspects, adjacent-double keys, independent transform/local coverage and fixed memory bounds.");
+        System.out.println("PASS "+checks+" exact geometry lookup checks: single-slot collisions, repeated eviction from 16 entries, five aspects, adjacent-double keys, independent transform/local coverage and fixed memory bounds.");
     }
 }

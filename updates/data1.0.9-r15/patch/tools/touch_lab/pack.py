@@ -73,7 +73,7 @@ def content(geometry, current, previous=None, device=None, reference=None, trace
     for sample, policy in [(device, POLICY), (reference, V5_POLICY), (second, POLICY), (prior, V5_POLICY)]:
         if not sample:
             continue
-        if not previous:
+        if not previous and (geometry.name != "local.geom.gz" or reference or second):
             raise ValueError("Device comparisons require a baseline")
         data = sample.read_bytes()
         start = 114 + len(timeline)
@@ -158,6 +158,8 @@ def build(args):
         current = args.plans / (key+".ptg.gz")
         previous = args.previous / (key+".ptg.gz") if args.previous else None
         device = args.device / (key+".ptg") if args.device and key in CHAPTER else None
+        if single and args.local_cache:
+            device = args.local_cache
         reference = args.reference / (key+".ptg") if args.reference and key in CHAPTER else None
         second = args.second_device / (key+".ptg") if args.second_device and key in CHAPTER else None
         prior = args.second_reference / (key+".ptg") if args.second_reference and key in CHAPTER else None
@@ -209,6 +211,7 @@ if __name__ == "__main__":
     origin.add_argument("--archive", type=Path, help="source archive with swordalt-catalog.json")
     origin.add_argument("--title", help="build a single local chart prepared by ChartModel")
     parser.add_argument("--difficulty",default="LOCAL")
+    parser.add_argument("--local-cache", type=Path, help="embed an installed PTG for the normalized local chart")
     parser.add_argument("--models",type=Path,required=True)
     parser.add_argument("--plans",type=Path,required=True,help="directory containing .ptg.gz members")
     parser.add_argument("--previous",type=Path,help="unmodified 1.0.5 v5 member directory")
@@ -225,6 +228,9 @@ if __name__ == "__main__":
     parser.add_argument("--inline",help="also export one self-contained HTML file")
     parser.add_argument("--inline-chapter",help="also export all eight AT charts in a self-contained HTML file")
     args = parser.parse_args()
+    if args.local_cache and (args.title is None or args.previous or args.device or args.reference
+                             or args.second_device or args.second_reference or args.traces):
+        parser.error("--local-cache is for a single --title without library comparisons or recordings")
     if args.cache:
         args.cache.mkdir(exist_ok=True,parents=True)
     build(args)

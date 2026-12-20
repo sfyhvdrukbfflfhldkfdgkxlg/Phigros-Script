@@ -9,7 +9,7 @@ function arg(name,fallback){const i=params.indexOf("--"+name);return i<0?fallbac
 const dir=arg("lab","."),out=arg("report","verification"),device=arg("device"),partial=params.includes("--partial");
 const reference=arg("reference");
 const probes=arg("masks");
-const portable=params.includes("--portable");
+const portable=params.includes("--portable"),members=arg("members");
 const secondary=params.includes("--secondary");
 function compareMasks(chart,file){
   const b=fs.readFileSync(file);
@@ -63,32 +63,64 @@ function noteResults(run){
 }
 async function main(){
   const list=catalog(),output=[];
+  if(params.includes("--members")&&(!members||members.startsWith("--")||!portable))
+    throw Error("Use --portable --members <compiled member directory>");
   if(portable&&(device||reference))throw Error("--portable cannot be combined with device archives");
   if(secondary&&(portable||params.includes("--external")))throw Error("Select the second embedded profile or an external one");
   assert.equal(new Set(list.map(e=>e.id)).size,list.length,"Duplicate catalog entries");
   fs.mkdirSync(out,{recursive:true});
-  const settings=[
-    ...[120,60,90,144,240].map(fps=>({fps})),
+  const chartId=arg("chart"),all=params.includes("--all");
+  if(params.includes("--chart")&&(all||!list.some(e=>e.id===chartId)))
+    throw Error("Select an existing catalog ID with --chart, or use --all");
+  const group=arg("chart-list"),window=Number(arg("flick-window",engine.RULES.flick));
+  if(!Number.isInteger(window)||window<1||window>240)
+    throw Error("--flick-window needs an integer from 1 to 240 ms");
+  const options={flick:window};
+  let ids;
+  if(params.includes("--chart-list")){
+    if(!group||group.startsWith("--")||all||chartId)throw Error("Use --chart-list <JSON array of chart IDs> alone as the selector");
+    ids=JSON.parse(fs.readFileSync(group,"utf8"));
+    const known=new Set(list.map(x=>x.id));
+    if(!Array.isArray(ids)||!ids.length||ids.length>list.length||new Set(ids).size!==ids.length||ids.some(id=>!known.has(id)))
+      throw Error("Expected distinct catalog IDs in --chart-list");
+  }
+  const phaseCount=Number(arg("phases",0));
+  if(params.includes("--phases")&&(!Number.isInteger(phaseCount)||phaseCount<1||phaseCount>16||
+      all||params.includes("--quick")))throw Error("--phases needs 1–16 samples per rate without --all or --quick");
+  const rates=[120,60,90,144,240];
+  const settings=phaseCount?rates.flatMap(fps=>Array.from({length:phaseCount},(_,i)=>({fps,phase:i/phaseCount}))):[
+    ...rates.map(fps=>({fps})),
     ...[60,120,144].map(fps=>({fps,phase:.5})),
     {fps:120,aosp:false}
   ];
-  const requested=params.includes("--all")?list.map(e=>({sha1:e.id,title:e.name})):target;
+  const requested=ids?ids.map(id=>({sha1:id,title:list.find(e=>e.id===id).name})):
+    all||chartId?list.filter(e=>all||e.id===chartId).map(e=>({sha1:e.id,title:e.name})):target;
   for(const spec of requested){
     const e=list.find(o=>o.id===spec.sha1);
     if(!e&&partial)continue;
     assert(e,"Missing "+spec.title);
     assert.equal(e.name,spec.title);
-    if(!params.includes("--all"))assert.equal(e.diff,"AT");
+    if(!all&&!chartId&&!ids)assert.equal(e.diff,"AT");
     const c=await read(e);
     const slot=secondary?4:2;
     if(secondary&&(!c.plans[4]||!c.plans[5]))throw Error("Missing second display pair for "+e.name);
     let current=portable?c.plans[0]:c.plans[slot]||c.plans[0],prior=portable?c.plans[1]:c.plans[slot+1]||c.plans[1],trackDigest,priorDigest;
+    if(members){
+      // The chart and prior portable plan come from the same checked case.
+      const file=path.join(members,e.id+".ptg.gz");
+      if(partial&&!fs.existsSync(file))continue;
+      prior=current;
+      current=await data.importTrack(fs.readFileSync(file),c.source);
+      assert.match(current.settings,/^gesture-clearance-v10\|.*\|portable1$/);
+      assert.deepEqual(current.geometry,prior.geometry);
+      assert.deepEqual(current.settings.split("|").slice(1),prior.settings.split("|").slice(1));
+    }
     if(device){
       const file=path.join(device,e.id+".ptg");
       if(partial&&!fs.existsSync(file))continue;
       const b=fs.readFileSync(file);trackDigest=sha(b);
       current=await data.importTrack(b,c.source);
-      assert.match(current.settings,/^gesture-clearance-v9\|.*\|device2$/);
+      assert.match(current.settings,/^gesture-clearance-v10\|.*\|device2$/);
       if(c.plans[slot]&&!params.includes("--external"))assert.equal(c.plans[slot].digest,current.digest,"Stale embedded cache");
       // A reference from the embedded 1920 display is unsuitable for e.g. a 1600 device.
       if(!reference&&prior&&!isDeepStrictEqual(current.geometry,prior.geometry))
@@ -103,7 +135,7 @@ async function main(){
       assert.deepEqual(current.geometry,prior.geometry);
       assert.deepEqual(current.settings.split("|").slice(1,-1),prior.settings.split("|").slice(1,-1));
     }
-    const run=engine.simulate(c,current),before=prior&&engine.simulate(c,prior);
+    const run=engine.simulate(c,current,options),before=prior&&engine.simulate(c,prior,options);
     const row={name:e.name,difficulty:e.diff,chart:c.source,member:e.id,case:e.hash,device:trackDigest,
       settings:current.settings,geometry:current.geometry,trackSHA256:current.digest,referenceDevice:priorDigest,
       referenceTrackSHA256:prior?.digest,referenceGeometry:prior?.geometry,referenceSettings:prior?.settings,
@@ -111,12 +143,12 @@ async function main(){
       errors:run.judgments.filter(h=>h.grade!=="Perfect").map(h=>({id:h.note.id,type:h.note.k,hit:h.note.t,t:h.t,
           grade:h.grade,lost:h.lost,from:h.gapFrom,source:h.c?.id,delta:h.delta,offscreen:h.offscreen})),checks:[]};
     if(params.includes("--audit"))row.audit=[true,false].map(aosp=>audit(c,current,aosp));
-    if(!params.includes("--all")){
+    if(!all){
       if(probes)row.masks=compareMasks(c,path.join(probes,e.id+".bin"));
       // A contact may be aimed at the wrong note. Removing the author's labels must not affect grades.
-      const blind=engine.simulate(c,{...current,tracks:current.tracks.map(t=>({...t,id:-1}))});
+      const blind=engine.simulate(c,{...current,tracks:current.tracks.map(t=>({...t,id:-1}))},options);
       assert.deepEqual(blind.judgments.map(h=>[h.grade,h.t]),run.judgments.map(h=>[h.grade,h.t]));
-      const empty=engine.simulate(c,{tracks:[],omitted:0});
+      const empty=engine.simulate(c,{tracks:[],omitted:0},options);
       assert.equal(empty.summary.Miss,c.notes.length);
       assert(!empty.summary.ap);
       fs.writeFileSync(path.join(out,e.id+".csv"),noteResults(run));
@@ -124,7 +156,7 @@ async function main(){
       if(before)fs.writeFileSync(oldCSV,noteResults(before));
       else if(fs.existsSync(oldCSV))fs.unlinkSync(oldCSV);
       for(const variant of settings.slice(0,params.includes("--quick")?1:settings.length)){
-        const result=variant===settings[0]?run:engine.simulate(c,current,variant);
+        const result=variant===settings[0]?run:engine.simulate(c,current,{...options,...variant});
         const {fps,phase,aosp}=result.opt;
         row.checks.push({fps,phase,aosp,...result.summary,failures:result.judgments.filter(h=>h.grade!=="Perfect")
           .map(h=>({id:h.note.id,grade:h.grade,t:h.t,src:h.c?.id,lost:h.lost}))});
@@ -133,17 +165,18 @@ async function main(){
     output.push(row);
     console.log(e.name,e.diff,run.summary.Perfect+"/"+run.summary.count,
       "G/B/M",run.summary.Good,run.summary.Bad,run.summary.Miss,"noise",run.summary.blocked,
-      "steals",run.summary.steals,"variants",row.checks.filter(q=>q.ap).length+"/"+row.checks.length);
+      "dragSteals",run.summary.steals,"flickSteals",run.summary.flickSteals,"variants",row.checks.filter(q=>q.ap).length+"/"+row.checks.length);
   }
   const total=k=>output.reduce((n,r)=>n+r.current[k],0);
-  const summary={profile:engine.RULES,engineSHA256:sha(fs.readFileSync(path.join(__dirname,"engine.js"))),
+  const summary={profile:{...engine.RULES,...options},engineSHA256:sha(fs.readFileSync(path.join(__dirname,"engine.js"))),
     readerSHA256:sha(fs.readFileSync(path.join(__dirname,"decode.js"))),
-    mode:portable?"portable":device?"device":"default",
+    mode:members?"portable-comparison":portable?"portable":device?"device":"default",
     songs:output.length,AP:output.filter(r=>r.current.ap).length,notes:total("count"),Perfect:total("Perfect"),
-    Good:total("Good"),Bad:total("Bad"),Miss:total("Miss"),blocked:total("blocked"),first8:total("first8"),steals:total("steals")};
+    Good:total("Good"),Bad:total("Bad"),Miss:total("Miss"),blocked:total("blocked"),first8:total("first8"),steals:total("steals"),
+    flickFirst8:total("flickFirst8"),flickSteals:total("flickSteals")};
   fs.writeFileSync(path.join(out,"report.json"),JSON.stringify({summary,rows:output},null,2)+"\n");
   console.log(JSON.stringify(summary));
-  if(!output.length||!partial&&!params.includes("--all")&&(summary.AP!==target.length||summary.songs!==target.length
+  if(!output.length||!partial&&!all&&(summary.AP!==requested.length||summary.songs!==requested.length
      ||output.some(row=>row.checks.some(r=>!r.ap||r.blocked||r.excess)||row.audit?.some(a=>a.invalid||a.masked)
        ||row.masks?.disagreements)))process.exitCode=1;
 }

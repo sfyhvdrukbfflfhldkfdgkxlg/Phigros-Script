@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Dense, physical-pixel trajectories. Invalid samples and unsafe connections
  * are explicit; lookup never evaluates a chart or searches a noise region. */
 public final class PreparedTrajectory {
-    public static final String POLICY="gesture-clearance-v9";
+    public static final String POLICY="gesture-clearance-v10";
     public static final int VERSION=5,STEP_MS=4,MAX_SAMPLES=2500000,MAX_BYTES=40*1024*1024;
     static final int MAGIC=0x50544731;
     // Device-only flag in the link byte, above the four clearance bits.
@@ -1027,7 +1027,10 @@ public final class PreparedTrajectory {
         // Always recheck the hard footprint, rounded pixels and incoming leg.
         boolean newGeometry=(double)view.getWidth()*source.getHeight()!=(double)view.getHeight()*source.getWidth()
                 ||TapMod.noiseLookBackMs()!=4||TapMod.noiseLookAheadMs()!=12;
-        boolean hasNoise=TapMod.avoids(chart),previousClipped=false;
+        boolean hasNoise=TapMod.avoids(chart)&&BlockAreaSet.overlaps(chart,
+                (long)track.start-1-TapMod.noiseLookBackMs(),
+                (long)track.start+track.x.length-1+TapMod.noiseLookAheadMs());
+        boolean previousClipped=false;
         boolean playable=false;
         Point previous=null;
         for(int i=0;i<track.x.length;i++){

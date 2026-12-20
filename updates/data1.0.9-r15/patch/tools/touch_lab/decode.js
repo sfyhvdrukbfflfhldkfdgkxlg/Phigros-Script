@@ -231,9 +231,16 @@ async function decode(b64,info){
   const noise=masks(r,offset),versions=r.u(),plans=[];
   assert(versions>=1&&versions<=4||versions===6,"Track count");
   for(let i=0;i<versions;i++)plans.push(await plan(r.bytes(r.n(40*1024*1024)),source));
+  // A local import can have just one portable plan and its APK cache.
+  // Keep the absent release baseline empty so neither the UI nor verifier
+  // labels a device capture as an older portable plan.
+  if(info.id==="local"&&versions===2&&plans[1].settings.endsWith("|device2")){
+    assert(plans[0].settings.endsWith("|portable1"),"Invalid local portable plan");
+    plans[2]=plans[1];plans[1]=undefined;
+  }
   // Slots 2/3 and 4/5 are device pairs. Never compare different displays or
   // a portable plan under a device label.
-  for(let i=2;i<versions;i+=2){
+  for(let i=2;i<plans.length;i+=2){
     const current=plans[i],previous=plans[i+1];
     assert(current.settings.endsWith("|device2"),"Invalid device profile");
     if(previous){

@@ -12,36 +12,50 @@ import org.json.*;
 public final class NoiseImportBridge {
     private NoiseImportBridge(){}
     public static byte[] normalizeSource(byte[] source){
-        String text=new String(source,StandardCharsets.UTF_8);if(text.startsWith("\ufeff"))text=text.substring(1);
-        if(!text.trim().startsWith("{"))return source;
+        return withPackageAreas(Collections.emptyMap(),"",source);
+    }
+
+    public static byte[] withPackageAreas(Map<String,byte[]> files,String chosen,byte[] source){
+        boolean json=isJson(source);
         try{
-            JSONObject root=new JSONObject(text);
-            if(root.has("BlockAreaList")&&!root.has("blockAreaList"))root.put("blockAreaList",root.get("BlockAreaList"));
-            if(!root.has("blockAreaList"))return source;
-            convertNext(root);
-            // Reject formats that cannot be evaluated, instead of saving a
-            // seemingly playable chart whose noise metadata has been discarded.
-            validate(root);
-            return root.toString().getBytes(StandardCharsets.UTF_8);
+            JSONObject root=json?new JSONObject(new String(source,StandardCharsets.UTF_8).replaceFirst("^\\uFEFF","")):null;
+            prepareRoot(root,files,chosen,source);
+            return root==null||!root.has("blockAreaList")?source:root.toString().getBytes(StandardCharsets.UTF_8);
         }catch(JSONException e){throw new IllegalArgumentException(tr("噪域元数据格式无效"),e);}
     }
-    public static byte[] withPackageAreas(Map<String,byte[]> files,String chosen,byte[] source){
-        byte[] normalized=normalizeSource(source);
-        String text=new String(normalized,StandardCharsets.UTF_8);if(text.startsWith("\ufeff"))text=text.substring(1);
+
+    private static boolean isJson(byte[] bytes){
+        int i=bytes.length>=3 && bytes[0]==(byte)0xef && bytes[1]==(byte)0xbb && bytes[2]==(byte)0xbf?3:0;
+        while(i<bytes.length && (bytes[i]&255)<=32)i++;
+        return i<bytes.length && bytes[i]=='{';
+    }
+
+    /** The native decoder already checked the input size, UTF-8 and JSON structure.
+     * Enrich that same tree before normalizing notes and persisting the source. */
+    public static void prepareRoot(JSONObject root,Map<String,byte[]> files,String chosen,byte[] source){
         try{
-            JSONObject root=text.trim().startsWith("{")?new JSONObject(text):null;
-            if(root!=null&&root.has("blockAreaList"))return normalized;
-            String dir=parent(chosen),name=base(chosen),stem=name.contains(".")?name.substring(0,name.lastIndexOf('.')):name;
-            List<String> siblings=new ArrayList<>();for(String path:files.keySet())if(parent(path).equals(dir)&&isSidecar(base(path)))siblings.add(path);
-            String selected=unique(siblings,stem+".blockAreaList.json");
-            if(selected==null)selected=unique(siblings,"blockAreaList.json");
-            if(selected==null){if(siblings.size()==1)selected=siblings.get(0);else if(siblings.size()>1)throw new IllegalArgumentException(tr("包内存在多个噪域列表，请使用 <谱面名>.blockAreaList.json 指定"));}
-            if(selected==null)return normalized;
-            if(root==null)throw new IllegalArgumentException(tr("外置噪域列表只支持 JSON 谱面，请导出原生或 RPE JSON"));
-            String side=new String(files.get(selected),StandardCharsets.UTF_8);if(side.startsWith("\ufeff"))side=side.substring(1);
-            JSONObject doc=new JSONObject(side);Object areas=doc.has("blockAreaList")?doc.get("blockAreaList"):doc.get("BlockAreaList");
-            root.put("blockAreaList",areas);convertNext(root);validate(root);
-            return root.toString().getBytes(StandardCharsets.UTF_8);
+            if(root!=null && root.has("BlockAreaList")&&!root.has("blockAreaList"))
+                root.put("blockAreaList",root.get("BlockAreaList"));
+            if(root==null||!root.has("blockAreaList")){
+                if(files==null||files.isEmpty())return;
+                String dir=parent(chosen),name=base(chosen),stem=name.contains(".")?name.substring(0,name.lastIndexOf('.')):name;
+                List<String> siblings=new ArrayList<>();
+                for(String path:files.keySet())if(parent(path).equals(dir)&&isSidecar(base(path)))siblings.add(path);
+                String selected=unique(siblings,stem+".blockAreaList.json");
+                if(selected==null)selected=unique(siblings,"blockAreaList.json");
+                if(selected==null){
+                    if(siblings.size()==1)selected=siblings.get(0);
+                    else if(siblings.size()>1)throw new IllegalArgumentException(tr("包内存在多个噪域列表，请使用 <谱面名>.blockAreaList.json 指定"));
+                    else return;
+                }
+                if(root==null||!isJson(source))throw new IllegalArgumentException(tr("外置噪域列表只支持 JSON 谱面，请导出原生或 RPE JSON"));
+                String side=new String(files.get(selected),StandardCharsets.UTF_8);
+                if(side.startsWith("\ufeff"))side=side.substring(1);
+                JSONObject doc=new JSONObject(side);
+                root.put("blockAreaList",doc.has("blockAreaList")?doc.get("blockAreaList"):doc.get("BlockAreaList"));
+            }
+            convertNext(root);
+            validate(root);
         }catch(JSONException e){throw new IllegalArgumentException(tr("无法读取关联的噪域列表：")+chosen,e);}
     }
     private static String parent(String name){int at=name.lastIndexOf('/');return at<0?"":name.substring(0,at);}

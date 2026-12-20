@@ -56,7 +56,7 @@ public final class NoiseGeometryCacheRegression {
             JSONObject json=area(size,765+size);Object actual=production(json);Reference ref=new Reference(json);Method center=method(actual,"center",double.class,double.class),local=method(actual,"local",double.class,double.class,double.class,double.class);
             List<Double> times=new ArrayList<>(Arrays.asList(-2.0,-.4,-.397,0.0,4.0));for(Key k:ref.scale){times.add(k.t);times.add(Math.nextDown(k.t));times.add(Math.nextUp(k.t));}for(Key k:ref.rotate){times.add(k.t);times.add(Math.nextDown(k.t));times.add(Math.nextUp(k.t));}for(int i=0;i<300;i++)times.add(-.5+random.nextDouble()*Math.max(2,size*.04));Collections.shuffle(times,random);
             for(double aspect:aspects)for(double t:times){double[] expected=ref.center(t,aspect),got=(double[])center.invoke(actual,t,aspect);near(got[0],expected[0],"center X n="+size);near(got[1],expected[1],"center Y n="+size);double x=random.nextDouble()*3-1,y=random.nextDouble()*3-1;expected=ref.local(x,y,t,aspect);got=(double[])local.invoke(actual,x,y,t,aspect);ok((got==null)==(expected==null),"zero signed scale visibility");if(got!=null){near(got[0],expected[0],"local X");near(got[1],expected[1],"local Y");}}
-            Field cache=actual.getClass().getDeclaredField("geometries");cache.setAccessible(true);ok(((Object[])cache.get(actual)).length==96,"exact-time snapshot budget changed");
+            Field cache=actual.getClass().getDeclaredField("geometries");cache.setAccessible(true);ok(((Object[])cache.get(actual)).length==16,"exact-time snapshot budget changed");
         }
     }
     private static void performance()throws Exception{

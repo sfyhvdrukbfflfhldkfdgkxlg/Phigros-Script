@@ -12,17 +12,60 @@ from tools.build_cloud_plans import V5_BASE, V5_POLICY, TRAJECTORY_VERSION, comp
 
 INDEX = "phigros-cloud-plans-v1.json"
 RECEIPT = "phigros-cloud-release-v1.json"
-RELEASE = "1.0.6-rc1"
-VERSION_CODE = 11014
+RELEASE = "1.0.6"
+VERSION_CODE = 11016
 V5_INDEX = "426ec5ef3512281059aeb6ff7eba4e1f610f5d70ea4d7069f55a3867334ce39d"
 PACK = f"Phigros_Touch_Plans_4.1.0.1_v{TRAJECTORY_VERSION}.zip"
 
 
+def track_ranges(data):
+    """Yield event ID and byte range from a verified portable PTG v5."""
+    position = 76 + struct.unpack_from(">H", data, 74)[0] + 72
+    events = struct.unpack_from(">I", data, position - 4)[0]
+    for _ in range(events):
+        note, samples = struct.unpack_from(">I18xI", data, position)
+        end = position + 26 + samples * 15 + (samples + 7) // 8
+        if not samples or end > len(data) - 32:
+            raise ValueError("Invalid PTG event bounds")
+        yield note, position, end
+        position = end
+    if position != len(data) - 32:
+        raise ValueError("Unindexed PTG data")
+
+
 def touch_update(original, replacement):
-    """Encode the precomputed PTG replacement for CloudTrackUpdate's sequential reader."""
-    data = int.from_bytes(original[:len(replacement)], "little") ^ int.from_bytes(replacement, "little")
-    header = struct.pack(">4sII", b"PTD1", len(original), len(replacement))
-    return gzip.compress(header + data.to_bytes(len(replacement), "little"), compresslevel=6, mtime=0)
+    """PTD2 instructions contain a forward skip and a signed run length.
+    Positive runs copy bytes from v5. Negative runs carry exact replacement bytes.
+    Compare every byte before reusing an event. Input and output offsets may differ.
+    """
+    encoded = bytearray(struct.pack(">4sII", b"PTD2", len(original), len(replacement)))
+    old = {note: (start, end) for note, start, end in track_ranges(original)}
+    spans = []
+    base = 0
+    for note, start, end in track_ranges(replacement):
+        if note not in old:
+            continue
+        left, right = old[note]
+        if left < base or right - left != end - start or original[left:right] != replacement[start:end]:
+            continue
+        if spans and base == left and spans[-1][2] == start:
+            spans[-1] = (spans[-1][0], spans[-1][1], end)
+        else:
+            spans.append((left, start, end))
+        base = right
+
+    base = cursor = 0
+    for left, start, end in spans:
+        if cursor < start:
+            encoded.extend(struct.pack(">ii", 0, cursor - start))
+            encoded.extend(replacement[cursor:start])
+        encoded.extend(struct.pack(">ii", left - base, end - start))
+        base = left + end - start
+        cursor = end
+    if cursor < len(replacement):
+        encoded.extend(struct.pack(">ii", 0, cursor - len(replacement)))
+        encoded.extend(replacement[cursor:])
+    return gzip.compress(encoded, compresslevel=6, mtime=0)
 
 
 def library_assets(folder, catalog_path, work, base):
@@ -95,7 +138,7 @@ def library_assets(folder, catalog_path, work, base):
                 updated, new_timeline, replacement = read_member(work / "members" / f"{key}.ptg.gz")
                 if updated != fingerprint or new_timeline != timeline:
                     raise ValueError(f"Replacement changes the source or timeline for {key}")
-                assets[f"assets/touch-v9/{fingerprint}.gz"] = touch_update(original, replacement)
+                assets[f"assets/touch-v10/{fingerprint}.gz"] = touch_update(original, replacement)
                 cursor += length
             if cursor != len(data):
                 raise ValueError(f"Unindexed bytes in {name}")
