@@ -8,6 +8,8 @@
 
 **[1.0.6 正式版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.6)** 优化黄键续接和移动噪域避让，新增离线触点模拟器。第九章 8 张 AT 在零额外偏移的模拟中全部 AP，实际游戏成绩仍需实测。[第九章单文件](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab-IX.html) · [完整模拟器](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab_1.0.6.zip) · [测试范围与已知问题](updates/1.0.6/README.md)
 
+**谱库 4.2.0** 已更新到 1,075 张预计算谱面，包含 10 张新增谱面。[离线谱库 ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/Phigros_Touch_Plans_4.2.0_v5.zip) · [云端清单](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/phigros-cloud-plans-v1.json)
+
 **1.0.5（Android 版本号 11013）** 默认在相邻黄键相隔超过 70 毫秒时改用新触点。已从原谱重新计算 1,065 张谱面。[APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.5/PhigrosScript_1.0.5.apk) · [ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.5/Phigros_Touch_Plans_4.1.0.1_v5.zip) · [Google Drive](https://drive.google.com/drive/folders/1dqjHbfzCcnakTyn5YP9HCVaaUO5MX4v1) · [小飞机 / Feijipan](https://share.feijipan.com/s/tbfjmtpP) · [更新说明](updates/1.0.5/README.md)
 
 [GitHub 发行版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases) · [data1.1.0 使用与构建](updates/data1.1.0/README.md) · [data1.1.0 验证记录](updates/data1.1.0/TESTING.md)
@@ -27,6 +29,8 @@ Phira 在线谱库支持曲名识别或编号导入；Phigros 下载、本地导
 ## English
 
 **[1.0.6 stable release](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.6)** improves drag transitions and moving noise avoidance and adds an offline touch simulator. All eight Chapter IX AT charts scored All Perfect in simulation at zero added offset. In-game results remain unverified. [Chapter IX viewer](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab-IX.html) · [Full simulator](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab_1.0.6.zip) · [Test coverage and known issues](updates/1.0.6/README.md#english)
+
+**Chart library 4.2.0** now contains 1,075 prepared charts, including 10 new charts. [Offline chart ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/Phigros_Touch_Plans_4.2.0_v5.zip) · [Cloud index](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/phigros-cloud-plans-v1.json)
 
 Phigros Script is an Android chart player for Phigros, Phira and Phira Pro. It recognizes the song and difficulty, then plays the chart using Android accessibility gestures or root touch input. [Download the latest APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/latest)
 
