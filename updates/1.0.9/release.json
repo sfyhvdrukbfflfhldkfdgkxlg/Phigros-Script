@@ -1,0 +1,12 @@
+{
+  "version": "1.0.9",
+  "versionCode": 11019,
+  "channel": "stable",
+  "apk": "PhigrosScript_1.0.9.apk",
+  "apkSha256": "45079dff22f6229d1d97e21888ec47aea1af9dfdbb0bb9b9bd2361ed588fb199",
+  "certificateSha256": "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc",
+  "chartVersion": "4.2.0",
+  "chartEntries": 1075,
+  "maxOriginalChartBytes": 67108864,
+  "driveFolder": "https://drive.google.com/drive/folders/1J8D6j9EBuR7BYCspg3E_XWl7qNFvWNJw"
+}
