@@ -23,7 +23,7 @@ final class CloudPlanSource {
     static final String RECEIPT="phigros-cloud-release-v1.json";
     // The public v5 ZIP stays immutable. The signed app supplies the v9 track
     // changes for these exact source fingerprints at import time.
-    static final String PLANNER="gesture-clearance-v8";
+    static final String PLANNER="gesture-clearance-v10";
     private static JSONObject release;
     private static String indexDigest;
     private static int indexBytes;

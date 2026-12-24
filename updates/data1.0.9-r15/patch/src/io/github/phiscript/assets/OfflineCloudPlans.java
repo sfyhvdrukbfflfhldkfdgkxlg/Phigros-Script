@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 /** One verified local file containing the published shards in the APK index's order. */
 final class OfflineCloudPlans {
-    static final String NAME="Phigros_Touch_Plans_4.1.0.1_v"+io.github.phiscript.input.PreparedTrajectory.VERSION+".zip";
+    static final String NAME="Phigros_Touch_Plans_4.2.0_v"+io.github.phiscript.input.PreparedTrajectory.VERSION+".zip";
     static final String SHARE_URL="https://share.feijipan.com/s/0hfX6hQd";
     private OfflineCloudPlans() {}
 
