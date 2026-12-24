@@ -247,6 +247,17 @@ public final class ExternalCharts {
     }
     public static boolean ensurePhigrosSelected(Activity a){
         try{AppSettings prefs=new AppSettings(a);String source=prefs.text(PREF,"drive");if("apk".equals(source))return true;
+            // Older builds persisted the Feijipan catalog as the generic cloud
+            // source. That catalog is Phigros 4.0.1.2 and must not survive the
+            // 4.2.0 prepared-library update. Migrate the selection before the
+            // old catalog can be restored.
+            if("cloud".equals(source)){
+                prefs.save(PREF,"drive");
+                source="drive";
+                RuntimeState.INSTANCE.log(UiDesign.words(
+                    "检测到旧版 4.0.1.2 谱库，已切换到 4.2.0 预计算谱库。",
+                    "The old 4.0.1.2 chart library was detected and replaced with the 4.2.0 prepared library."));
+            }
             if("drive".equals(source))activate(a,driveLibrary(a),"drive");
             else if(FEIJIPAN.equals(source))activate(a,feijipanLibrary(a),FEIJIPAN);
             else if("swordalt".equals(source)){if(swordalt==null)swordalt=fromSwordaltCatalog(a,SwordaltSource.saved(a));activate(a,swordalt,"swordalt");}
