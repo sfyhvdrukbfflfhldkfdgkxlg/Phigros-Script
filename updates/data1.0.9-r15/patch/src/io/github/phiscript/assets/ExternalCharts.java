@@ -36,7 +36,7 @@ public final class ExternalCharts {
         // would immediately evict most of the generated coordinate cache.
         File[] files=cache(context).listFiles(f->f.getName().endsWith(".json"));
         if(files==null)return 0;
-        int done=0;for(File f:files){ChartDownload.check(cancel);byte[] bytes=read(new FileInputStream(f),32*1024*1024);Chart chart=SharedChartImport.parseForImport(new String(bytes,StandardCharsets.UTF_8));io.github.phiscript.input.PreparedChartStore.prepareImported(context,chart,bytes,16.0/9,false,cancel);done++;}return done;
+        int done=0;for(File f:files){ChartDownload.check(cancel);byte[] bytes=read(new FileInputStream(f),64*1024*1024);Chart chart=SharedChartImport.parseForImport(new String(bytes,StandardCharsets.UTF_8));io.github.phiscript.input.PreparedChartStore.prepareImported(context,chart,bytes,16.0/9,false,cancel);done++;}return done;
     }
     public static boolean isBusy(){return busy.get();}
     static void message(Activity a,String title,String msg){if(!a.isFinishing()&&!a.isDestroyed())UiDesign.show(UiDesign.dialog(a,title).setMessage(msg).setPositiveButton(tr("确定"),null).create());}
@@ -389,3 +389,4 @@ public final class ExternalCharts {
             message(a,tr("删除完成"),failed==0?UiDesign.words("缓存已删除。下次演奏前请重新准备谱面。","Downloaded charts deleted. Prepare the charts again before playing."):tr("有 ")+failed+tr(" 个文件删除失败，请重试。"));}).setNegativeButton(tr("取消"),null).create())).setNegativeButton(tr("关闭"),null).create());
     }
 }
+

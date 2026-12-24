@@ -6,7 +6,7 @@
 
 ## 中文
 
-**[1.0.7 正式版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.7)** 支持 Phigros 4.2.0 谱库与 gesture-clearance-v10 预计算触点。APK 版本号 11017，按需下载谱面分片并缓存。 [发行说明](updates/1.0.7/README.md) · [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.7/PhigrosScript_1.0.7.apk)\n\n**[1.0.6 正式版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.6)** 优化黄键续接和移动噪域避让，新增离线触点模拟器。第九章 8 张 AT 在零额外偏移的模拟中全部 AP，实际游戏成绩仍需实测。[第九章单文件](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab-IX.html) · [完整模拟器](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab_1.0.6.zip) · [测试范围与已知问题](updates/1.0.6/README.md)
+**[1.0.8 正式版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.8)** 修复 4.2.0 大谱面被误判超出范围，单谱原始 JSON 上限统一为 64 MiB。 [发行说明](updates/1.0.8/README.md) · [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.8/PhigrosScript_1.0.8.apk)\n\n**[1.0.7 正式版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.7)** 支持 Phigros 4.2.0 谱库与 gesture-clearance-v10 预计算触点。APK 版本号 11017，按需下载谱面分片并缓存。 [发行说明](updates/1.0.7/README.md) · [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.7/PhigrosScript_1.0.7.apk)\n\n**[1.0.6 正式版](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.6)** 优化黄键续接和移动噪域避让，新增离线触点模拟器。第九章 8 张 AT 在零额外偏移的模拟中全部 AP，实际游戏成绩仍需实测。[第九章单文件](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab-IX.html) · [完整模拟器](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab_1.0.6.zip) · [测试范围与已知问题](updates/1.0.6/README.md)
 
 **谱库 4.2.0** 已更新到 1,075 张预计算谱面，包含 10 张新增谱面。[离线谱库 ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/Phigros_Touch_Plans_4.2.0_v5.zip) · [云端清单](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/phigros-cloud-plans-v1.json)
 
@@ -28,7 +28,7 @@ Phira 在线谱库支持曲名识别或编号导入；Phigros 下载、本地导
 
 ## English
 
-**[1.0.7 stable release](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.7)** supports the Phigros 4.2.0 chart library and the gesture-clearance-v10 prepared-touch planner. [Release notes](updates/1.0.7/README.md) · [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.7/PhigrosScript_1.0.7.apk)\n\n**[1.0.6 stable release](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.6)** improves drag transitions and moving noise avoidance and adds an offline touch simulator. All eight Chapter IX AT charts scored All Perfect in simulation at zero added offset. In-game results remain unverified. [Chapter IX viewer](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab-IX.html) · [Full simulator](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab_1.0.6.zip) · [Test coverage and known issues](updates/1.0.6/README.md#english)
+**[1.0.8 stable release](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.8)** fixes oversized 4.2.0 chart rejection and raises the per-chart source JSON limit to 64 MiB. [Release notes](updates/1.0.8/README.md) · [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.8/PhigrosScript_1.0.8.apk)\n\n**[1.0.7 stable release](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.7)** supports the Phigros 4.2.0 chart library and the gesture-clearance-v10 prepared-touch planner. [Release notes](updates/1.0.7/README.md) · [APK](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.7/PhigrosScript_1.0.7.apk)\n\n**[1.0.6 stable release](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/tag/1.0.6)** improves drag transitions and moving noise avoidance and adds an offline touch simulator. All eight Chapter IX AT charts scored All Perfect in simulation at zero added offset. In-game results remain unverified. [Chapter IX viewer](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab-IX.html) · [Full simulator](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/TouchLab_1.0.6.zip) · [Test coverage and known issues](updates/1.0.6/README.md#english)
 
 **Chart library 4.2.0** now contains 1,075 prepared charts, including 10 new charts. [Offline chart ZIP](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/Phigros_Touch_Plans_4.2.0_v5.zip) · [Cloud index](https://github.com/sfyhvdrukbfflfhldkfdgkxlg/Phigros-Script/releases/download/1.0.6/phigros-cloud-plans-v1.json)
 
@@ -80,7 +80,7 @@ The Phigros library can download a single difficulty and cache it for offline pl
 
 支持上游 Phira 的四类谱面格式：PGR JSON v1/v3、RPE JSON、PEC、官方 PBC 二进制。RPE 支持多层事件、29 种缓动、贝塞尔、缓动裁剪、父子线和旋转继承；PBC 保留分层动画与动态音符位置。按 Phira 的判定坐标计算触点，透明度、大小、位置控件和 yOffset 等渲染效果不再阻止导入。谱面包偏移和 aspectRatio / forceAspectRatio 自动计入并保存。缺少名称或难度时以文件名和“未知难度”导入，可手选演奏。
 
-兼容范围以解析器校验为准，尚不能保证任意自定义或未来版本谱面全部可演奏。损坏数据、未知 PBC 布局、事件重叠、循环父线、完全出屏的判定区和超过系统同时触点上限仍会失败。导入限制：单谱 8 MiB、10 万音符、4096 判定线，谱库 64 条；容器最多 2048 条目、解压总量 256 MiB。
+兼容范围以解析器校验为准，尚不能保证任意自定义或未来版本谱面全部可演奏。损坏数据、未知 PBC 布局、事件重叠、循环父线、完全出屏的判定区和超过系统同时触点上限仍会失败。导入限制：单谱 64 MiB、10 万音符、4096 判定线，谱库 64 条；容器最多 2048 条目、解压总量 256 MiB。
 
 未 root 时不能直接读取 Phira 的私有下载目录；请使用导出谱面包导入，不需要上传服务器。导入失败会保留原有谱库，成功导入的谱库可在重启后恢复。原始文件不会被修改。
 
@@ -179,6 +179,8 @@ gradle testDebugUnitTest lintDebug assembleDebug
 
 
 </details>
+
+
 
 
 

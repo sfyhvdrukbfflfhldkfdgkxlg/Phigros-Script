@@ -1,0 +1,10 @@
+{
+  "version": "1.0.8",
+  "versionCode": 11018,
+  "channel": "stable",
+  "apk": "PhigrosScript_1.0.8.apk",
+  "apkSha256": "0908ee0e99a219fc09bb2bb18aa75c87543358bd8614b4707fe4b92825aa86fb4",
+  "certificateSha256": "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc",
+  "chartVersion": "4.2.0",
+  "maxOriginalChartBytes": 67108864
+}

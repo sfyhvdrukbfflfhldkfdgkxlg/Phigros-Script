@@ -21,7 +21,7 @@ import java.util.zip.*;
 public final class SwordaltSource {
     public static final String ASSET="phigros-swordalt-catalog-v1.json";
     public static final String REPOSITORY="7aGiven/Phigros_Resource";
-    private static final int MAX_JSON=32*1024*1024,MAX_CATALOG=4*1024*1024;
+    private static final int MAX_JSON=64*1024*1024,MAX_CATALOG=4*1024*1024;
     private static final long MAX_LIBRARY=4L*1024*1024*1024;
     private static final long MAX_CACHE=8L*1024*1024*1024;
     private SwordaltSource(){}
@@ -191,3 +191,4 @@ public final class SwordaltSource {
         check(cancel);if(catalog==null||imported.size()!=entries.size())throw new IOException(tr("离线包谱面不完整，未启用新目录"));saveCatalog(c,catalog);return catalog;
     }
 }
+
