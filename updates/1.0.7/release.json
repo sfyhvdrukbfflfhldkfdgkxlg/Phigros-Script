@@ -1,0 +1,13 @@
+{
+  "version": "1.0.7",
+  "versionCode": 11017,
+  "channel": "stable",
+  "apk": "PhigrosScript_1.0.7.apk",
+  "apkSha256": "ae886af2b47072d07980e3b40678a202bf9631509c35e5d96b0b433edd606e57",
+  "certificateSha256": "a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc",
+  "chartVersion": "4.2.0",
+  "planner": "gesture-clearance-v10",
+  "chartCount": 1075,
+  "offlinePack": "Phigros_Touch_Plans_4.2.0_v5.zip",
+  "offlinePackSha256": "ae814e3ab73ec23e5113b8aa209de5f59287f0a9850c16069c64ed3b11bdf850"
+}
