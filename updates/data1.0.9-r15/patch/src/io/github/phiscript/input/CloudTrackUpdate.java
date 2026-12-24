@@ -1,6 +1,7 @@
 package io.github.phiscript.input;
 
 import android.content.Context;
+import io.github.phiscript.RuntimeState;
 import io.github.phiscript.root.UiDesign;
 import java.io.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -29,8 +30,21 @@ final class CloudTrackUpdate extends InputStream {
             io.github.phiscript.engine.Viewport destination, TouchBounds bounds, AtomicBoolean cancel)
             throws IOException {
         if(!key.matches("[0-9a-f]{64}"))throw invalid();
-        try(InputStream file=context.getAssets().open("touch-v10/"+key+".gz");
-                DataInputStream delta=new DataInputStream(new BufferedInputStream(new GZIPInputStream(file,16384),16384))){
+        InputStream file;
+        try{file=context.getAssets().open("touch-v10/"+key+".gz");}
+        catch(FileNotFoundException missing){
+            // The 4.2.0 v5 shards already contain complete gesture-clearance-v10
+            // tracks. Newer APKs intentionally omit the legacy per-chart delta
+            // assets, so consume the cloud track directly when that asset is
+            // absent. Older releases still take the delta path below.
+            RuntimeState.INSTANCE.log(UiDesign.words(
+                    "云端谱面已是完整 v10 触点，跳过旧增量文件。",
+                    "The cloud chart already contains a complete v10 track. Skipping the legacy delta."));
+            return PreparedTrajectory.readCloud(chart,profile,reference,full,original,size,
+                    key,destination,bounds,cancel);
+        }
+        try(InputStream deltaFile=file;
+                DataInputStream delta=new DataInputStream(new BufferedInputStream(new GZIPInputStream(deltaFile,16384),16384))){
             CloudTrackUpdate update=new CloudTrackUpdate(original,size,delta,cancel);
             return PreparedTrajectory.readCloud(chart,profile,reference,full,update,update.length,
                     key,destination,bounds,cancel);
