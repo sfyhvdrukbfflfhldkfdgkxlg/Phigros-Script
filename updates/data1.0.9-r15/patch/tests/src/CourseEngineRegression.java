@@ -18,7 +18,7 @@ public final class CourseEngineRegression {
         scenario=name;stop=new AtomicBoolean();plays=frames=loads=warmed=closed=recordings=clockInstances=overlayClosed=foregroundChecks=0;pause=result=leftGame=false;origin=-1;error=null;epochs.clear();clocks.clear();android.os.SystemClock.now=10000;RuntimeState.INSTANCE.active.set(null);InputBackend.rootEnabled=root;
         try{new PhigrosCourseEngine(new TouchService(),new FrameStore(),new SessionSettings(),stop,new RecognitionOverlay()).run();}
         catch(InterruptedException e){if(!stop.get())throw e;Thread.interrupted();}
-        catch(IllegalStateException e){error=e.getMessage();if(!name.equals("pause")&&!name.equals("nosync")&&!name.equals("leave")&&!stop.get())throw e;}
+        catch(IllegalStateException e){error=e.getMessage();if(!name.equals("pause")&&!name.equals("nosync")&&!name.equals("leave")&&!name.equals("late")&&!stop.get())throw e;}
         ok(RuntimeState.INSTANCE.active.get()==null,"touch ownership leaked: "+name);ok(overlayClosed==1,"overlay was not closed: "+name);if(root)ok(closed==warmed,"Root channel leaked: "+name);
     }
     public static void main(String[] args)throws Exception{
@@ -30,6 +30,8 @@ public final class CourseEngineRegression {
         run("continuous",false);ok(plays==3&&clocks.size()==3,"continuous-HUD accessibility course failed");
         run("pause",true);ok(plays==1&&error!=null&&error.contains("暂停"),"intentional pause continued to another song");
         run("result",true);ok(plays==1&&error==null,"result continued to another song");
+        run("prefetch",false);ok(plays==3 && loads==4,"speculative prefetch miss stopped an otherwise confirmed course");
+        run("late",false);ok(plays==0&&recordings==0&&error!=null&&error.contains("首键"),"late first tap authorized");
         run("nosync",true);ok(plays==0&&recordings==0&&error!=null&&error.contains("校准"),"unconfirmed clock caused chart touches");
         run("nogap",false);ok(plays==0,"joining an active song was accepted as first course start");
         run("ambiguous",false);ok(plays==0&&loads==0,"ambiguous song was loaded or played");

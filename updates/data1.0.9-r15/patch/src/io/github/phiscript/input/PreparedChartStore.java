@@ -364,6 +364,39 @@ public final class PreparedChartStore {
             }check(null);target.setLastModified(System.currentTimeMillis());return true;
         }}catch(IOException invalid){return false;}
     }
+    /** Snapshot only the variants belonging to the caller's download catalog.
+     * Local imports, Phira and APK sources share this directory. Never clear it
+     * wholesale for a download deletion. */
+    public static Map<String,Long> downloadedSizes(Context context, Set<String> ids) throws IOException {
+        Map<String,Long> result=new HashMap<>();
+        synchronized(diskLock){
+            for(File f:files(context)){
+                String id=f.getName().substring(0,64);
+                if(ids.contains(id))result.put(id,result.getOrDefault(id,0L)+storedBytes(f));
+            }
+        }
+        return result;
+    }
+    public static int deleteDownloaded(Context context, Set<String> ids) throws IOException {
+        int failures=0;
+        synchronized(diskLock){
+            for(File f:files(context)){
+                if(!ids.contains(f.getName().substring(0,64)))continue;
+                new AtomicFile(f).delete();
+                // Some platform AtomicFile implementations leave the staging generation.
+                File staging=new File(f+".new");
+                if(staging.isFile())staging.delete();
+                if(exists(f))failures++;
+            }
+            if(!ids.isEmpty()){
+                synchronized(sources){
+                    sources.values().removeIf(binding -> !binding.phira && ids.contains(binding.fingerprint));
+                }
+                GesturePlan.clearPrepared();
+            }
+        }
+        return failures;
+    }
     public static long[] statistics(Context context)throws IOException{
         synchronized(diskLock){List<File> entries=files(context);long bytes=0;for(File f:entries)bytes+=storedBytes(f);return new long[]{entries.size(),bytes};}
     }

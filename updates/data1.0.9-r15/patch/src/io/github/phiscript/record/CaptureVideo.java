@@ -17,6 +17,12 @@ public final class CaptureVideo {
     private static volatile Context owner;
     private static volatile CaptureVideo active;
     private static MediaProjection authorizedProjection;
+    // TouchService finishes each song separately, but a course owns one recording.
+    private static Object course;
+    public static synchronized Object beginCourse(){return course=new Object();}
+    public static synchronized void endCourse(Object token){
+        if(token!=null && course==token){course=null;finished();}
+    }
     private static volatile RecordingPolicy.Profile sessionProfile=RecordingPolicy.DEFAULT;
     private final Context context;
     private final RecordingPolicy.Profile profile;
@@ -30,7 +36,7 @@ public final class CaptureVideo {
     private BitmapVideoEncoder encoder;
 
     private CaptureVideo(Context c,RecordingPolicy.Profile profile){context=c.getApplicationContext();this.profile=profile;projection=authorizedProjection;thread.start();media=new Handler(thread.getLooper());}
-    public static synchronized void begin(Context c){finished();authorizedProjection=null;sessionProfile=RecordingPreferences.load(c);owner=new AppSettings(c).flag("recording_on_play",true)?c:null;}
+    public static synchronized void begin(Context c){course=null;finished();authorizedProjection=null;sessionProfile=RecordingPreferences.load(c);owner=new AppSettings(c).flag("recording_on_play",true)?c:null;}
     public static synchronized void authorized(Context c,MediaProjection projection){if(c==owner)authorizedProjection=projection;}
     public static double captureScale(Context c,int w,int h,double limit){return RecordingPolicy.captureScale(w,h,limit,c==owner,sessionProfile);}
     public static synchronized void playing(){
@@ -66,7 +72,7 @@ public final class CaptureVideo {
             if(encoder==null){
                 encoder=new BitmapVideoEncoder(context,pixels.bitmap.getWidth(),pixels.bitmap.getHeight(),profile);
                 epoch=SystemClock.uptimeMillis();RuntimeState.INSTANCE.log(tr("开始录屏，")+profile.label());
-                if(projection!=null)encoder.startGameAudio(context,projection,System.nanoTime());
+                encoder.startGameAudio(context,projection,System.nanoTime());
             }
             TouchService touch=TouchService.Companion.getCurrent();
             if(touch==null||!touch.getGameForeground()){end(true);return;}
@@ -89,6 +95,6 @@ public final class CaptureVideo {
             }finally{for(FramePixels b:pool)b.release();thread.quitSafely();}
         });
     }
-    public static synchronized void finished(){CaptureVideo c=active;active=null;if(c!=null)c.end(true);}
-    public static synchronized void stop(Context c){if(c==owner){owner=null;authorizedProjection=null;finished();}}
+    public static synchronized void finished(){if(course!=null)return;CaptureVideo c=active;active=null;if(c!=null)c.end(true);}
+    public static synchronized void stop(Context c){if(c==owner){owner=null;authorizedProjection=null;course=null;finished();}}
 }

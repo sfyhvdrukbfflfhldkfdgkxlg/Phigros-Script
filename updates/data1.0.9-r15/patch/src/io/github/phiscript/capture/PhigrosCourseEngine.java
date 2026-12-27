@@ -1,6 +1,7 @@
 package io.github.phiscript.capture;
 
 import static io.github.phiscript.i18n.AdditionalEnglish.tr;
+import static io.github.phiscript.root.UiDesign.words;
 
 import android.graphics.RectF;
 import android.os.SystemClock;
@@ -32,6 +33,7 @@ public final class PhigrosCourseEngine {
         for(PhiraEntry entry:source.getEntries()){entries.put(entry.getId(),entry);candidates.add(new PhiraCandidate(entry.getId(),entry.getTitle(),entry.getLevel(),entry.getAliases()));}
     }
     public void run()throws Exception{
+        Object videoSession=CaptureVideo.beginCourse();
         try(SongIdentifier ocr=new SongIdentifier(new OcrConfig(settings.getTitleRoi(),settings.getDifficultyRoi()))){
             message(tr("课题模式：在课题选曲界面等待通道就绪，再开始三首课题"));
             long startupDeadline=SystemClock.uptimeMillis()+120000;
@@ -64,10 +66,11 @@ public final class PhigrosCourseEngine {
                 }
             }
             if(course.complete())message(tr("课题三首演奏已结束，逐首校准完成，触控已释放"));
-        }finally{CaptureVideo.finished();feedback.close();}
+        }finally{CaptureVideo.endCourse(videoSession);feedback.close();}
     }
     private Song awaitSong(SongIdentifier ocr,PhigrosCourseGate course,RootWarmup warm)throws Exception{
         long deadline=SystemClock.uptimeMillis()+180000;AutoEvidence prefetch=new AutoEvidence();Song prepared=null;
+        String attempted=null;
         while(!stop.get()&&SystemClock.uptimeMillis()<deadline){
             check();if(warm!=null)warm.check();
             try(CapturedFrame frame=fresh()){
@@ -76,11 +79,20 @@ public final class PhigrosCourseEngine {
                 OcrLabels labels=ocr.readLabels(frame.getBitmap());PhiraCandidate id=source.match(labels,candidates);
                 boolean paused=!visible&&(menu.locate(frame.getBitmap())!=null||labels.getPauseMenu()!=null);
                 PhigrosCourseGate.Decision decision=course.observe(frame.getUptimeMs(),SystemClock.uptimeMillis(),visible,paused,labels.getResultScreen(),id==null?null:id.getId());
-                if(visible)prefetch.reset();
+                if(visible){prefetch.reset();attempted=null;}
                 if(decision==PhigrosCourseGate.Decision.PAUSED)throw new IllegalStateException(tr("课题处于暂停菜单，未操作重试，请重新开始课题"));
                 if(decision==PhigrosCourseGate.Decision.RESULT)throw new IllegalStateException(tr("课题已进入结算，自动演奏停止"));
-                if(!visible&&id!=null&&prefetch.observe(id.getId(),frame.getUptimeMs(),SystemClock.uptimeMillis())&&(prepared==null||!prepared.id.getId().equals(id.getId()))){
-                    message(tr("课题 ")+course.stage()+tr("/3：转场预读 ")+id.getTitle()+" / "+id.getLevel());prepared=new Song(id,source.load(id.getId(),id.getLevel()));
+                if(!visible&&id!=null&&prefetch.observe(id.getId(),frame.getUptimeMs(),SystemClock.uptimeMillis())&&!id.getId().equals(attempted)&&(prepared==null||!prepared.id.getId().equals(id.getId()))){
+                    attempted=id.getId();
+                    message(tr("课题 ")+course.stage()+tr("/3：转场预读 ")+id.getTitle()+" / "+id.getLevel());
+                    try{prepared=new Song(id,source.load(id.getId(),id.getLevel()));}
+                    catch(InterruptedException|java.util.concurrent.CancellationException cancelled){throw cancelled;}
+                    catch(Exception early){
+                        check();
+                        // The selection screen can show a different song before
+                        // gameplay. A speculative miss must not stop the course.
+                        RuntimeState.INSTANCE.log(words("转场预读未完成，待曲名确认后再读取。","Prefetch unavailable. Waiting for the confirmed song."));
+                    }
                 }
                 if(decision==PhigrosCourseGate.Decision.READY){
                     message(tr("课题 ")+course.stage()+tr("/3：已确认 ")+id.getTitle()+" / "+id.getLevel()+tr("，等待移动音符校准"));
@@ -93,18 +105,36 @@ public final class PhigrosCourseEngine {
     }
     private Start align(SongIdentifier ocr,Song song,long firstHud,Viewport viewport,RootWarmup warm)throws Exception{
         Start start=new Start();start.clock=new PhigrosCourseClock(song.chart,firstHud,width,height,viewport);start.detector=new VisualNoteDetector(new RectF(0,0,1,1));
-        long deadline=SystemClock.uptimeMillis()+Math.max(18000,Math.min(600000,Math.round(song.chart.getFirstNoteSeconds()*1000)+15000)),nextRead=0;
-        AutoEvidence missing=new AutoEvidence();
+        long deadline=SystemClock.uptimeMillis()+Math.max(18000,Math.min(600000,Math.round(song.chart.getFirstNoteSeconds()*1000)+15000)),nextRead=SystemClock.uptimeMillis()+450;
+        AutoEvidence missing=new AutoEvidence(),changed=new AutoEvidence();
+        boolean uncertain=false;
         while(!stop.get()&&SystemClock.uptimeMillis()<deadline){
             check();if(warm!=null)warm.check();
             try(CapturedFrame frame=fresh()){
                 if(frame==null){sleep(15);continue;}dimensions(frame);long now=SystemClock.uptimeMillis();boolean visible=hud.observe(frame.getBitmap())!=null;
                 if(!visible&&menu.locate(frame.getBitmap())!=null)throw new IllegalStateException(tr("课题校准期间已暂停，未发送谱面触控"));
                 if(missing.observe(!visible?"missing":null,frame.getUptimeMs(),now))throw new IllegalStateException(tr("课题校准期间画面已切换，未发送谱面触控"));
-                if(now>=nextRead){OcrLabels labels=ocr.readLabels(frame.getBitmap());verify(labels,song);if(labels.getResultScreen()||labels.getPauseMenu()!=null)throw new IllegalStateException(tr("课题校准期间已暂停或结算"));nextRead=SystemClock.uptimeMillis()+250;}
                 if(!visible)continue;
+                // Measure motion before OCR. Reading text may consume an
+                // entire frame interval on low-end phones.
                 long aligned=start.clock.observe(start.detector.detect(frame.getBitmap()),frame.getUptimeMs(),SystemClock.uptimeMillis());
-                if(aligned>=0){start.epoch=adjustEpoch(aligned);message(tr("本首多帧音符时钟已锁定，开始演奏并持续复核漂移"));return start;}
+                if(now>=nextRead){
+                    OcrLabels labels=ocr.readLabels(frame.getBitmap());
+                    if(labels.getResultScreen()||labels.getPauseMenu()!=null)throw new IllegalStateException(tr("课题校准期间已暂停或结算"));
+                    PhiraCandidate actual=source.match(labels,candidates);
+                    if(actual!=null){
+                        uncertain=!actual.getId().equals(song.id.getId());
+                        if(changed.observe(uncertain?actual.getId():null,frame.getUptimeMs(),SystemClock.uptimeMillis()))
+                            throw new IllegalStateException(tr("课题歌曲或难度已变化，已停止旧谱面"));
+                    }
+                    nextRead=SystemClock.uptimeMillis()+(uncertain?100:550);
+                }
+                if(aligned>=0 && !uncertain){
+                    start.epoch=adjustEpoch(aligned);
+                    if(start.epoch+Math.round(song.chart.getFirstNoteSeconds()*1000)<=SystemClock.uptimeMillis()+15)
+                        throw new IllegalStateException(words("课题首键已临近或错过，未发送过期触控。请先准备三首课题曲。","The first note is too close or already past. Prepare all three songs before starting."));
+                    message(tr("本首多帧音符时钟已锁定，开始演奏并持续复核漂移"));return start;
+                }
                 diagnostic(tr("等待首组移动音符的多帧对齐证据；静止或歧义画面不会启动触控"));
             }sleep(12);
         }
@@ -127,6 +157,11 @@ public final class PhigrosCourseEngine {
                     if(frame==null){if(SystemClock.uptimeMillis()-lastRead>900)throw new IllegalStateException(tr("课题画面已中断，释放触控"));sleep(15);continue;}
                     dimensions(frame);lastRead=SystemClock.uptimeMillis();boolean visible=hud.observe(frame.getBitmap())!=null;
                     if(!visible&&menu.locate(frame.getBitmap())!=null){end=End.PAUSED;break;}
+                    if(visible&&lastRead>=nextCalibration){
+                        nextCalibration=lastRead+85;
+                        long aligned=start.clock.observe(start.detector.detect(frame.getBitmap()),frame.getUptimeMs(),SystemClock.uptimeMillis());
+                        if(aligned>=0)clock.refine(adjustEpoch(aligned),SystemClock.uptimeMillis());
+                    }
                     if(lastRead>=nextRead||!visible){
                         OcrLabels labels=ocr.readLabels(frame.getBitmap());if(labels.getResultScreen()){end=End.RESULT;break;}if(labels.getPauseMenu()!=null){end=End.PAUSED;break;}
                         PhiraCandidate actual=visible?source.match(labels,candidates):null;
@@ -134,13 +169,12 @@ public final class PhigrosCourseEngine {
                             if(clock.snapshot(lastRead).chartAt(lastRead)+150<tail)throw new IllegalStateException(tr("课题结束前曲目已变化，停止旧谱面"));
                             end=End.FINISHED;break;
                         }
-                        nextRead=SystemClock.uptimeMillis()+150;
+                        nextRead=SystemClock.uptimeMillis()+450;
                     }
                     if(missing.observe(!visible?"missing":null,frame.getUptimeMs(),SystemClock.uptimeMillis())){
                         if(clock.snapshot(lastRead).chartAt(lastRead)+150<tail)throw new IllegalStateException(tr("课题音符尚未结束但画面已中断，未将曲中隐藏画面计为下一首"));
                         end=End.TRANSITION;break;
                     }
-                    if(visible&&lastRead>=nextCalibration){nextCalibration=lastRead+100;long aligned=start.clock.observe(start.detector.detect(frame.getBitmap()),frame.getUptimeMs(),SystemClock.uptimeMillis());if(aligned>=0)clock.refine(adjustEpoch(aligned),lastRead);}
                 }sleep(15);
             }
         }finally{
@@ -154,7 +188,6 @@ public final class PhigrosCourseEngine {
     }
     private Viewport viewport(PhiraCandidate song){PhiraEntry entry=entries.get(song.getId());if(settings.getPhiraAutomaticViewport())return PhiraViewport.INSTANCE.bounds(width,height,entry.getAspectRatio(),entry.getForceAspectRatio());RectF rect=settings.getViewport();return new Viewport(rect.left*width,rect.top*height,rect.width()*width,rect.height()*height);}
     private long adjustEpoch(long aligned){return aligned-settings.getCaptureLagMs()+settings.getTouchOffsetMs();}
-    private void verify(OcrLabels labels,Song song){PhiraCandidate actual=source.match(labels,candidates);if(actual!=null&&!actual.getId().equals(song.id.getId()))throw new IllegalStateException(tr("课题歌曲或难度已变化，已停止旧谱面"));}
     private CapturedFrame fresh(){CapturedFrame frame=frames.snapshot();if(frame==null)return null;long now=SystemClock.uptimeMillis();if(frame.getUptimeMs()<=lastFrame||frame.getUptimeMs()>now||now-frame.getUptimeMs()>900||frame.getBitmap().getWidth()<=frame.getBitmap().getHeight()){frame.close();return null;}lastFrame=frame.getUptimeMs();return frame;}
     private void dimensions(CapturedFrame frame){if(frame.getScreenWidth()!=width||frame.getScreenHeight()!=height)throw new IllegalStateException(tr("课题屏幕尺寸变化，已停止触控"));}
     private void connected()throws InterruptedException{if(stop.get()||Thread.currentThread().isInterrupted())throw new InterruptedException();if(TouchService.Companion.getCurrent()!=service)throw new IllegalStateException(tr("课题无障碍服务已变化，请重新开始"));}

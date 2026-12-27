@@ -7,6 +7,7 @@ import android.text.InputType;
 import android.widget.*;
 import io.github.phiscript.AppSettings;
 import io.github.phiscript.GameTiming;
+import io.github.phiscript.capture.RetryVisualCalibration;
 
 /** Solid-card retry start-delay calibration dialogs for Phigros and Phira / Phira Pro. */
 public final class RetryCalibration {
@@ -67,11 +68,20 @@ public final class RetryCalibration {
         } else {
             includeOffset = null;
         }
+        final Switch visual;
+        if (phigros) {
+            card.addView(UiDesign.divider(activity));
+            visual = UiDesign.switchRow(activity, card,
+                    UiDesign.words("按移动音符微调时间", "Refine timing from moving notes"),
+                    prefs.flag(RetryVisualCalibration.ENABLED, false));
+        } else visual = null;
         form.addView(card, new LinearLayout.LayoutParams(-1, -2));
 
         form.addView(UiDesign.stateBanner(activity, UiDesign.TONE_NEUTRAL,
                 UiDesign.words("校准提示", "Calibration tip"),
-                tr("点击偏早时增大，偏晚时减小。各游戏分别保存。")),
+                phigros ? UiDesign.words("偏早时增大延迟，偏晚时减小。自动和手选模式可用画面微调本次时钟。只接受多键一致且在原时间前后 80 毫秒内的结果，不改写延迟。课题模式每首独立校准。",
+                        "Increase the delay for early taps and decrease it for late taps. Auto and manual play can refine this run within 80 ms when multiple notes agree. The saved delay stays unchanged. Course songs align independently.")
+                        : tr("点击偏早时增大，偏晚时减小。各游戏分别保存。")),
                 UiDesign.space(activity, -1, -2, 10));
 
         ScrollView scroll = new ScrollView(activity);
@@ -88,6 +98,7 @@ public final class RetryCalibration {
                 delay.setText(defaultDelay);
                 delay.setError(null);
                 if (includeOffset != null) includeOffset.setChecked(false);
+                if (visual != null) visual.setChecked(false);
                 UiMotion.feedbackSuccess(card);
             });
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -96,6 +107,7 @@ public final class RetryCalibration {
                     int value = Integer.parseInt(delay.getText().toString().trim());
                     if (value < 0 || value > 5000) throw new NumberFormatException();
                     prefs.save(GameTiming.key(phigros, "phiraRestartDelay"), Integer.toString(value));
+                    if (visual != null) prefs.saveFlag(RetryVisualCalibration.ENABLED, visual.isChecked());
                     if (!phigros && includeOffset != null) {
                         prefs.saveFlag(GameTiming.INCLUDE_PHIRA_CHART_OFFSET, includeOffset.isChecked());
                     }

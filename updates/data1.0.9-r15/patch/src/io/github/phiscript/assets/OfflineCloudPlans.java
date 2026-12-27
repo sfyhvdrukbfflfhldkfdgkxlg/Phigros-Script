@@ -57,6 +57,20 @@ final class OfflineCloudPlans {
         return new File(new File(ctx.getFilesDir(),"phigros-offline-plans-v"+io.github.phiscript.input.PreparedTrajectory.VERSION),indexHash+".bin");
     }
 
+    static synchronized long installedBytes(Context context)throws Exception {
+        File target=file(context,CloudPlanSource.indexHash(context));
+        if(!target.exists())return 0;
+        if(!target.isFile()||Files.isSymbolicLink(target.toPath())||
+                !target.getCanonicalFile().equals(new File(new File(context.getFilesDir().getCanonicalFile(),
+                "phigros-offline-plans-v"+io.github.phiscript.input.PreparedTrajectory.VERSION),target.getName())))throw invalid();
+        return target.length();
+    }
+
+    static synchronized void removeInstalled(Context context,long confirmedSize)throws Exception {
+        if(confirmedSize<=0||installedBytes(context)!=confirmedSize)throw invalid();
+        Files.delete(file(context,CloudPlanSource.indexHash(context)).toPath());
+    }
+
     private static final class PackageStream extends DigestInputStream {
         long bytes;
         final long limit;

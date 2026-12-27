@@ -43,7 +43,7 @@ public final class ExternalCharts {
     static String hash(String s)throws Exception{byte[] b=MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));StringBuilder out=new StringBuilder();for(byte v:b)out.append(String.format(Locale.ROOT,"%02x",v&255));return out.toString();}
     static byte[] read(InputStream in,int limit)throws IOException{try(InputStream src=in;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[16384];int n;while((n=src.read(buf))!=-1){if(out.size()+(long)n>limit)throw new IOException(tr("文件过大"));out.write(buf,0,n);}return out.toByteArray();}}
     private static File base(Context c){File d=new File(c.getFilesDir(),"phigros-cloud-v1");d.mkdirs();return d;}
-    private static File cache(Context c){File d=new File(base(c),"charts");d.mkdirs();return d;}
+    static File cache(Context c){File d=new File(base(c),"charts");d.mkdirs();return d;}
     private static void atomic(File target,byte[] bytes)throws IOException{AtomicFile f=new AtomicFile(target);FileOutputStream out=f.startWrite();try{out.write(bytes);f.finishWrite(out);}catch(Exception e){f.failWrite(out);throw e;}}
     private static ChartLibrary wrap(Adapter a,String sourceName)throws Exception{
         Map<String,List<Entry>> grouped=new TreeMap<>();for(Entry e:a.entries)grouped.computeIfAbsent(e.title,k->new ArrayList<>()).add(e);
@@ -378,26 +378,28 @@ public final class ExternalCharts {
         return out.toByteArray();
     }
     static int deleteCacheFiles(Context context,List<File> selected)throws IOException{
-        Set<String> parents=new HashSet<>(Arrays.asList(cache(context).getCanonicalPath(),SwordaltSource.cacheDirectory(context).getCanonicalPath()));int failed=0;
+        File root=context.getFilesDir().getCanonicalFile();
+        Set<String> parents=new HashSet<>(Arrays.asList(new File(root,"phigros-cloud-v1/charts").getPath(),
+                new File(root,"phigros-swordalt-v1/charts").getPath()));int failed=0;
         for(File f:selected){if(!parents.contains(f.getCanonicalFile().getParent())||!f.getName().endsWith(".json"))throw new IOException(tr("无效缓存文件"));
             String name=f.getName();
             File meta=new File(f.getParentFile(),name.substring(0,name.length()-5)+".meta");
+            for(File member:new File[]{f,meta})for(String suffix:new String[]{"",".bak",".new"}){
+                File generation=new File(member+suffix);
+                if(java.nio.file.Files.isSymbolicLink(generation.toPath())
+                        ||generation.exists()&&!generation.isFile()
+                        ||!parents.contains(generation.getCanonicalFile().getParent()))throw new IOException(tr("无效缓存文件"));
+            }
             // The metadata can select a prepared chart even after the source JSON disappears.
             // Delete its AtomicFile generations first so a backup cannot revive the selection.
-            new AtomicFile(meta).delete();
+            new AtomicFile(meta).delete();new File(meta+".new").delete();
             if(meta.exists()||new File(meta+".bak").exists()||new File(meta+".new").exists()){failed++;continue;}
-            new AtomicFile(f).delete();
+            new AtomicFile(f).delete();new File(f+".new").delete();
             if(f.exists()||new File(f+".bak").exists()||new File(f+".new").exists())failed++;
         }
         return failed;
     }
     public static void cacheSettings(Activity a){
-        if(RootPanel.blocked(a))return;File[] arr=cache(a).listFiles(f->f.getName().endsWith(".json"));List<File> files=arr==null?new ArrayList<>():new ArrayList<>(Arrays.asList(arr));File[] extra=SwordaltSource.cacheDirectory(a).listFiles(f->f.getName().endsWith(".json"));if(extra!=null)files.addAll(Arrays.asList(extra));files.sort(Comparator.comparing(File::getName));long total=0;for(File f:files)total+=f.length();
-        String[] labels=new String[files.size()+1];labels[0]=tr("删除全部已下载谱面（")+files.size()+tr(" 张，")+String.format(Locale.ROOT,"%.1f",total/1048576.0)+" MiB）";
-        for(int i=0;i<files.size();i++){File f=files.get(i);try{JSONObject m=new JSONObject(new String(read(new FileInputStream(new File(f.getParentFile(),f.getName().replace(".json",".meta"))),65536),StandardCharsets.UTF_8));labels[i+1]="["+m.optString("source",tr("小飞机"))+"] "+m.getString("title")+" / "+m.getString("level");}catch(Exception e){labels[i+1]=f.getName();}}
-        UiDesign.show(UiDesign.dialog(a,tr("已下载谱面缓存")).setItems(labels,(d,index)->UiDesign.show(UiDesign.dialog(a,tr("删除谱面缓存")).setMessage(UiDesign.words("曲目目录会保留。下次演奏前请重新准备删除的谱面。","The song catalog will be kept. Prepare the deleted charts again before playing.")+(index==0?UiDesign.words("\n删除全部缓存？","\nDelete all downloaded charts?"):"\n"+labels[index])).setPositiveButton(tr("删除"),(x,w)->{
-            if(RootPanel.blocked(a))return;List<File> selected=index==0?files:Collections.singletonList(files.get(index-1));int failed;try{failed=deleteCacheFiles(a,selected);}catch(Exception e){message(a,tr("删除未完成"),e.getMessage());return;}
-            message(a,tr("删除完成"),failed==0?UiDesign.words("缓存已删除。下次演奏前请重新准备谱面。","Downloaded charts deleted. Prepare the charts again before playing."):tr("有 ")+failed+tr(" 个文件删除失败，请重试。"));}).setNegativeButton(tr("取消"),null).create())).setNegativeButton(tr("关闭"),null).create());
+        DownloadedCharts.show(a,busy);
     }
 }
-

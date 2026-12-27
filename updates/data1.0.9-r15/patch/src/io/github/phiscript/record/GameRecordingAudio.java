@@ -27,7 +27,8 @@ import java.nio.ByteOrder;
 
 /** The game UID's playback is captured with the screen session's projection. No microphone input. */
 final class GameRecordingAudio {
-    private static final int RATE=48000;
+    private int sampleRate=48000;
+    private boolean tryAlternate;
     private final Context context;
     private final long videoEpochNs;
     private final Thread worker;
@@ -53,10 +54,15 @@ final class GameRecordingAudio {
     }
 
     static GameRecordingAudio start(Context context,MediaProjection projection,long videoEpochNs){
-        if(!RecordingPreferences.gameAudioEnabled(context))return null;
+        if(!RecordingPreferences.gameAudioEnabled(context)){
+            log(words("仅录画面。可在「画质与声音」中开启游戏内录。","Video only. Enable game audio in Video & audio."));
+            return null;
+        }
         if(Build.VERSION.SDK_INT<29 || projection==null ||
                 context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
-            log(words("游戏声音不可用，本次仅录制画面。","Game audio is unavailable. This recording will contain video only."));
+            log(Build.VERSION.SDK_INT<29 ? words("Android 10 以下仅支持录制画面。","Game audio requires Android 10.")
+                    : projection==null ? words("本次未收到录屏授权，无法内录。","No active screen projection for game audio.")
+                    : words("录音权限未授予。请在「画质与声音」中授权后重试。","Audio permission is missing. Allow it in Video & audio."));
             return null;
         }
         try {
@@ -85,9 +91,13 @@ final class GameRecordingAudio {
                 log(words("音轨结束超时，保留原始画面。","Audio finalization timed out. Keeping the original video."));
                 return;
             }
-            if(!valid||!complete)return;
+            if(!valid)return;
+            if(!complete){
+                log(words("未取得完整 AAC 音轨，已保留原视频。","No complete AAC track. The original video was kept."));
+                return;
+            }
             if(!audible){
-                log(words("本次未采集到游戏声音，已改为保存无声视频。","No game audio was received. Saving a silent video."));
+                log(words("本次游戏音轨一直静音，已保留画面。请检查媒体音量以及游戏和系统的内录限制。","The game audio was silent. Check media volume and playback capture restrictions. Video saved."));
                 return;
             }
             merged=new RecordingFiles(context);
@@ -115,28 +125,53 @@ final class GameRecordingAudio {
         }
     }
 
+    /** A number of audio HALs report boot-time timestamps or a stale
+     * position before the first read. Keep the measured start in that case. */
+    static long audioOffset(long timestamp,long position,int rate,long epoch,long fallbackUs){
+        if(timestamp<=0||rate<=0||position<0||position>rate*3L)return -1;
+        long delta=(timestamp-epoch-position*1000000000L/rate)/1000;
+        return delta< -250000 || delta>fallbackUs+500000 || delta<fallbackUs-500000
+                ?-1:Math.max(0,delta);
+    }
+
     private void discard(){File file=temporary;if(file!=null)file.delete();}
     private static void log(String text){RuntimeState.INSTANCE.log(text);}
 
     /** Isolate playback-capture classes from Android 8 and 9's verifier. */
     private static final class Api29 {
         static void capture(GameRecordingAudio session,MediaProjection projection,int uid) throws Exception {
-            AudioPlaybackCaptureConfiguration capture=new AudioPlaybackCaptureConfiguration.Builder(projection)
-                    .addMatchingUid(uid)
-                    .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();
+            // Keep this game's UID on every attempt. Some devices only open a
+            // 44.1 kHz input or cannot combine playback usage rules with UID filtering.
+            Exception failure=null;
+            for(int attempt=0;attempt<4 && !session.stopping;attempt++){
+                session.sampleRate=(attempt%2==0)?48000:44100;
+                int channels=attempt<2?2:1;
+                session.tryAlternate=attempt==0;
+                try {
+                    AudioPlaybackCaptureConfiguration.Builder builder=
+                            new AudioPlaybackCaptureConfiguration.Builder(projection).addMatchingUid(uid);
+                    if(attempt==0)builder.addMatchingUsage(AudioAttributes.USAGE_GAME)
+                            .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN);
+                    captureOnce(session,builder.build(),channels);
+                    return;
+                } catch(SecurityException denied){throw denied;}
+                catch(Exception error){
+                    if(session.stopping || session.audible || session.complete)throw error;
+                    failure=error;
+                    if(attempt<3)log(words("游戏内录无数据或格式不可用，切换采样格式。","No game sound or unsupported input. Trying another format."));
+                }
+            }
+            if(failure!=null && !session.stopping)throw failure;
+        }
+
+        static void captureOnce(GameRecordingAudio session,AudioPlaybackCaptureConfiguration capture,int channels)throws Exception {
+            int rate=session.sampleRate;
             AudioRecord record=null;
             MediaCodec codec=null;
             MediaMuxer muxer=null;
             try {
-                int channels=2;
-                try { record=open(capture,AudioFormat.CHANNEL_IN_STEREO); }
-                catch(IllegalArgumentException|UnsupportedOperationException|IOException stereoUnavailable){
-                    channels=1;
-                    record=open(capture,AudioFormat.CHANNEL_IN_MONO);
-                }
-                MediaFormat format=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,RATE,channels);
+                record=open(capture,channels==2?AudioFormat.CHANNEL_IN_STEREO:AudioFormat.CHANNEL_IN_MONO,rate);
+                MediaFormat format=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,rate,channels);
                 format.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
                 format.setInteger(MediaFormat.KEY_BIT_RATE,channels==2?160000:96000);
                 codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
@@ -162,10 +197,10 @@ final class GameRecordingAudio {
             }
         }
 
-        static AudioRecord open(AudioPlaybackCaptureConfiguration capture,int mask) throws IOException {
-            int min=AudioRecord.getMinBufferSize(RATE,mask,AudioFormat.ENCODING_PCM_16BIT);
+        static AudioRecord open(AudioPlaybackCaptureConfiguration capture,int mask,int rate) throws IOException {
+            int min=AudioRecord.getMinBufferSize(rate,mask,AudioFormat.ENCODING_PCM_16BIT);
             if(min<=0)throw new IOException("Unsupported PCM format");
-            AudioFormat format=new AudioFormat.Builder().setSampleRate(RATE).setChannelMask(mask)
+            AudioFormat format=new AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
             AudioRecord record=new AudioRecord.Builder().setAudioFormat(format)
                     .setAudioPlaybackCaptureConfig(capture).setBufferSizeInBytes(Math.max(min*2,32768)).build();
@@ -175,19 +210,25 @@ final class GameRecordingAudio {
         }
 
         static void encode(GameRecordingAudio session,AudioRecord record,MediaCodec codec,MediaMuxer muxer,int channels) throws IOException {
+            int rate=session.sampleRate;
             int frameBytes=channels*2,input=-1,track=-1,samples=0;
+            ByteBuffer direct=ByteBuffer.allocateDirect(1024*frameBytes).order(ByteOrder.nativeOrder());
+            long started=SystemClock.elapsedRealtime();
             long frames=0,deadline=0,firstPacketUs=0;
             boolean eos=false,calibrated=false;
             AudioTimestamp timestamp=new AudioTimestamp();
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             for(;;){
+                if(!session.stopping && session.tryAlternate && !session.audible
+                        && SystemClock.elapsedRealtime()-started>=4500)
+                    throw new IOException("Silent or stalled playback input");
                 if(session.stopping && deadline==0)deadline=SystemClock.elapsedRealtime()+2500;
                 if(deadline!=0 && SystemClock.elapsedRealtime()>deadline)throw new IOException("AAC finalization timed out");
                 boolean progressed=false;
                 if(!eos){
                     if(input<0)input=codec.dequeueInputBuffer(0);
                     if(input>=0){
-                        long pts=frames*1000000L/RATE;
+                        long pts=frames*1000000L/rate;
                         if(session.stopping){
                             // The encoder never retains an AudioRecord read across shutdown.
                             codec.queueInputBuffer(input,0,0,pts,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
@@ -197,20 +238,37 @@ final class GameRecordingAudio {
                             pcm.clear();
                             int len=Math.min(1024,pcm.capacity()/frameBytes)*frameBytes;
                             if(len==0)throw new IOException("AAC input buffer is too small");
-                            int bytes=record.read(pcm,len,AudioRecord.READ_NON_BLOCKING);
+                            // AudioRecord requires a direct buffer. Vendor AAC
+                            // codecs need not expose directly writable memory.
+                            direct.clear();
+                            int bytes=record.read(direct,len,AudioRecord.READ_NON_BLOCKING);
                             if(bytes<0 && session.stopping)continue;
+                            if(bytes<0 && session.audible){
+                                session.stopping=true;
+                                log(words("内录中断，正在保存已采集的音轨。","Playback capture ended. Saving the audio received so far."));
+                                continue;
+                            }
                             if(bytes<0 || bytes%frameBytes!=0)throw new IOException("PCM read failed: "+bytes);
                             if(bytes>0){
                                 if(!session.audible){
-                                    pcm.order(ByteOrder.nativeOrder());
-                                    for(int i=0;i<bytes;i+=2)if(Math.abs((int)pcm.getShort(i))>1){session.audible=true;break;}
+                                    for(int i=0;i<bytes;i+=2)if(Math.abs((int)direct.getShort(i))>1){
+                                        session.audible=true;
+                                        log(words("已收到游戏声音 · ","Game audio detected · ")+rate+" Hz · "+channels+" ch");
+                                        break;
+                                    }
                                 }
+                                direct.position(0);direct.limit(bytes);
+                                pcm.put(direct);
                                 codec.queueInputBuffer(input,0,bytes,pts,0);
                                 frames+=bytes/frameBytes;input=-1;progressed=true;
-                                if(!calibrated && frames<RATE && record.getTimestamp(timestamp,AudioTimestamp.TIMEBASE_MONOTONIC)==AudioRecord.SUCCESS){
-                                    long audioOrigin=timestamp.nanoTime-timestamp.framePosition*1000000000L/RATE;
-                                    session.offsetUs=Math.max(0,(audioOrigin-session.videoEpochNs)/1000);
-                                    calibrated=true;
+                                if(!calibrated && frames<rate){
+                                    try{
+                                        if(record.getTimestamp(timestamp,AudioTimestamp.TIMEBASE_MONOTONIC)==AudioRecord.SUCCESS){
+                                            long adjusted=audioOffset(timestamp.nanoTime,timestamp.framePosition,rate,
+                                                    session.videoEpochNs,session.offsetUs);
+                                            if(adjusted>=0){session.offsetUs=adjusted;calibrated=true;}
+                                        }
+                                    }catch(RuntimeException unavailable){calibrated=true;}
                                 }
                             }
                         }

@@ -20,7 +20,7 @@ APK_NAME="PhigrosScript_data1.0.9-r17.apk"
 
 def build(base,key,cert,output,release="data1.0.9-r17",code=41,cloud_dir=None,plan_work=None):
     assert hashlib.sha256(base.read_bytes()).hexdigest()==previous.BASE_SHA256,"Expected exact official R15 APK"
-    assert (release,code) in (("data1.0.9-r17",41),("data1.0.9-r18",42),("data1.0.9-r19",43),("data1.0.9-r20",44),("data1.1.0",11000),("data1.1.1",11001),("data1.1.2",11002),("data1.1.2",11003),("data1.1.2",11004),("data1.1.3",11005),("data1.1.3-r2",11006),("data1.1.3-r3",11007),("data1.1.3-r3-contact-test",11007),("1.0.0",11008),("1.0.1",11009),("1.0.2",11010),("1.0.3",11011),("1.0.6",11016),("1.0.7",11017),("1.0.8",11018),("1.0.9",11019),("1.0.9-r1",11020))
+    assert (release,code) in (("data1.0.9-r17",41),("data1.0.9-r18",42),("data1.0.9-r19",43),("data1.0.9-r20",44),("data1.1.0",11000),("data1.1.1",11001),("data1.1.2",11002),("data1.1.2",11003),("data1.1.2",11004),("data1.1.3",11005),("data1.1.3-r2",11006),("data1.1.3-r3",11007),("data1.1.3-r3-contact-test",11007),("1.0.0",11008),("1.0.1",11009),("1.0.2",11010),("1.0.3",11011),("1.0.6",11016),("1.0.7",11017),("1.0.8",11018),("1.0.9",11019),("1.0.9-r1",11020),("1.0.10",11021))
     full_library = {}
     if code == 11016:
         from build_release import library_assets
@@ -28,7 +28,7 @@ def build(base,key,cert,output,release="data1.0.9-r17",code=41,cloud_dir=None,pl
     elif code == 11017:
         from build_release_107 import library_assets
         full_library = library_assets(cloud_dir, ROOT / "patch/assets/phigros-swordalt-catalog-v1.json", plan_work, base)
-    elif code in (11018, 11019, 11020):
+    elif code in (11018, 11019, 11020, 11021):
         from build_release_108 import library_assets
         full_library = library_assets(cloud_dir, ROOT / "patch/assets/phigros-swordalt-catalog-v1.json", plan_work, base)
     sdk=ROOT/"tools/platform/android-35/android.jar"
@@ -83,6 +83,9 @@ def build(base,key,cert,output,release="data1.0.9-r17",code=41,cloud_dir=None,pl
         if code >= 11010:
             import normalized_chart_hooks
             normalized_chart_hooks.apply(decoded)
+        if code >= 11021:
+            import visual_1010_hooks
+            visual_1010_hooks.apply(decoded)
         after={str(p.relative_to(decoded)):hashlib.sha256(p.read_bytes()).hexdigest() for p in decoded.glob("smali*/**/*.smali")}
         changed=sorted(p for p in before.keys()|after.keys() if before.get(p)!=after.get(p))
         indexes=sorted({int(Path(p).parts[0].removeprefix("smali_classes")) for p in changed})

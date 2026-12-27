@@ -6,7 +6,7 @@ import java.util.ArrayDeque;
 public class MediaCodec {
     public static final int BUFFER_FLAG_KEY_FRAME = 1, BUFFER_FLAG_CODEC_CONFIG = 2, BUFFER_FLAG_END_OF_STREAM = 4;
     public static final int INFO_TRY_AGAIN_LATER = -1, INFO_OUTPUT_FORMAT_CHANGED = -2;
-    private final ByteBuffer pcm = ByteBuffer.allocateDirect(4096);
+    private final ByteBuffer pcm = ByteBuffer.allocate(4096);
     private final ArrayDeque<MediaExtractor.Sample> queue = new ArrayDeque<>();
     private MediaExtractor.Sample current;
     private boolean newFormat = true;

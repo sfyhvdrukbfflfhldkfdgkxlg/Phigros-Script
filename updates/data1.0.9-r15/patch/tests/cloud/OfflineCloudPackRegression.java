@@ -270,9 +270,11 @@ public final class OfflineCloudPackRegression {
             String hash = PreparedChartStore.digest(raw);
             JSONObject index = new JSONObject(new String(raw, StandardCharsets.UTF_8));
             JSONArray shards = index.getJSONArray("shards");
-            check((pinned ? shards.length()>0 : shards.length()==33) && index.getJSONObject("entries").length()==1065, "Incomplete signed index");
+            boolean completeV10=format==5 && "4.2.0".equals(index.optString("chartVersion"));
+            check((completeV10 ? shards.length()==10 : pinned ? shards.length()>0 : shards.length()==33)
+                && index.getJSONObject("entries").length()==(completeV10?1075:1065), "Incomplete signed index");
             if(pinned)check(index.getInt("trajectoryVersion")==format &&
-                    (format==5?"gesture-clearance-v8":"gesture-clearance-v7").equals(index.getString("planner")),"Wrong planner");
+                    (completeV10?"gesture-clearance-v10":format==5?"gesture-clearance-v8":"gesture-clearance-v7").equals(index.getString("planner")),"Wrong planner");
             long totalBytes=0;
             for(int i=0;i<shards.length();i++)totalBytes+=shards.getJSONObject(i).getLong("bytes");
             Path directory = ctx.getFilesDir().toPath().resolve("phigros-offline-plans-v"+(pinned?format:1));

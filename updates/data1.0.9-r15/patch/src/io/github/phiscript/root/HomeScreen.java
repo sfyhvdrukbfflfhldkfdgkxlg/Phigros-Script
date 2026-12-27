@@ -60,7 +60,7 @@ public final class HomeScreen {
     private TextView badge, backendPill, summary, phigrosCount, phigrosSourcePill;
     private TextView phiraCount, phiraOnlinePill, libraryTotalPill, cacheStatPill;
     private TextView permission, settingsPermission, mode, modeTitle, recordingProfile;
-    private LinearLayout summaryBox, recordingSettings;
+    private LinearLayout summaryBox, recordingSettings, courseSetup;
     private EditText librarySearchInput;
     private Button primary;
     private Switch recording;
@@ -433,6 +433,10 @@ public final class HomeScreen {
         modeBox.addView(chevron, new LinearLayout.LayoutParams(-2, -2));
         modeTitle = mode;
         transport.addView(modeBox, params(-1, -2, 12));
+        courseSetup = UiDesign.row(activity, UiDesign.LIBRARY, w("准备三首课题曲", "Prepare three course songs"),
+                w("提前下载或检查三首歌的触点", "Check or download all three touch plans"),
+                () -> CourseSetup.open(activity));
+        transport.addView(courseSetup, params(-1, -2, 6));
 
         // Solid inset live status / feedback container
         summaryBox = new LinearLayout(activity);
@@ -1019,6 +1023,7 @@ public final class HomeScreen {
         AppSettings prefs = new AppSettings(activity);
         String currentMode = io.github.phiscript.i18n.UiText.text(ModeRouting.label(prefs));
         UiMotion.state(mode, currentMode);
+        if (courseSetup != null) courseSetup.setVisibility(ModeRouting.course(prefs) && !running && !busy ? View.VISIBLE : View.GONE);
         String modeDescription = w("切换演奏模式：", "Change performance mode: ") + currentMode;
         if (modeTitle != null && modeTitle.getParent() instanceof View && modeTitle.getParent().getParent() instanceof View) {
             View modeContainer = (View) modeTitle.getParent().getParent();
@@ -1054,6 +1059,8 @@ public final class HomeScreen {
             UiMotion.state(summary, io.github.phiscript.i18n.UiText.text(
                     RootPanel.isRootPending()
                             ? tr("授权结束后会自动更新状态，返回游戏后继续确认曲目。")
+                            : ModeRouting.course(prefs) ? w("请在课题选曲页启动，等通道就绪后再开始。三首逐首校准，不点暂停和重试。", "Start on the course selection screen. Wait for readiness before playing. Each song aligns independently without pausing or retrying.")
+                            : ModeRouting.kind(prefs) == ModeRouting.Kind.VISUAL ? w("无需导入谱面。进入横屏游戏后确认判定线和移动音符。", "No chart needed. Confirm the judge line and moving notes in landscape.")
                             : ModeRouting.kind(prefs) == ModeRouting.Kind.PHIGROS_AUTO
                                     ? tr("进入歌曲画面后自动暂停，再识别谱面并点击中央重试。")
                                     : tr("选择与游戏一致的模式，导入谱面后即可开始。")));

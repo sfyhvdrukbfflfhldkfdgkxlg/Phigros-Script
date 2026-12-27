@@ -133,6 +133,16 @@ public final class RootPanel {
         if(blocked(activity))return;
         ChartLibrary library=RuntimeState.INSTANCE.getLibrary();
         if(library==null){message(activity,tr("尚无 Phigros 谱库"),tr("请先点击 Root 一键导入，或使用原有的扫描 / 手动导入 APK 按钮。"));return;}
+        pickChart(activity,library,
+                prepare?UiDesign.words("选择要准备的歌曲 / 难度","Choose a song and difficulty to prepare"):io.github.phiscript.i18n.UiText.text("选择与游戏一致的歌曲 / 难度"),
+                prepare?UiDesign.words("选择需要预计算触点的谱面","Select a chart to prepare touch points"):UiDesign.words("选择目标曲目和难度后启动打谱","Select the matching song and difficulty to start"),
+                (chosen,label)->{
+                    if(prepare)PreparedChartsUi.start(activity,library,chosen,label);
+                    else load(activity,library,chosen);
+                });
+    }
+    static void pickChart(Activity activity,ChartLibrary library,String title,String hint,
+            java.util.function.BiConsumer<ChartLocation,String> onPick){
         java.util.Map<String,String> titles=new java.util.HashMap<>();for(io.github.phiscript.vision.SongCandidate song:library.songs())titles.put(song.getId(),song.getTitle());
         List<ChartLocation> entries=new ArrayList<>(library.getLocations());
         Collections.sort(entries,(a,b)->{int song=a.getSongId().compareTo(b.getSongId());return song!=0?song:a.getDifficulty().compareTo(b.getDifficulty());});
@@ -144,15 +154,12 @@ public final class RootPanel {
                     songTitle,l.getSongId(),l.getDifficulty(),UiDesign.difficultyTone(l.getDifficulty()),
                     null,UiDesign.TONE_NEUTRAL,songTitle+" "+l.getSongId()+" "+l.getDifficulty()));
         }
-        UiDesign.showItemPicker(activity,
-                prepare?UiDesign.words("选择要准备的歌曲 / 难度","Choose a song and difficulty to prepare"):io.github.phiscript.i18n.UiText.text("选择与游戏一致的歌曲 / 难度"),
-                prepare?UiDesign.words("选择需要预计算触点的谱面","Select a chart to prepare touch points"):UiDesign.words("选择目标曲目和难度后启动打谱","Select the matching song and difficulty to start"),
+        UiDesign.showItemPicker(activity,title,hint,
                 items,true,tr("曲名、歌曲 ID 或难度，留空列出全部"),tr("请换一个曲名、歌曲 ID 或清空筛选。"),
                 index->{
                     ChartLocation chosen=entries.get(index);
                     String label=titles.getOrDefault(chosen.getSongId(),chosen.getAssetKey())+" / "+chosen.getDifficulty();
-                    if(prepare)PreparedChartsUi.start(activity,library,chosen,label);
-                    else load(activity,library,chosen);
+                    onPick.accept(chosen,label);
                 });
     }
     private static void load(Activity activity,ChartLibrary library,ChartLocation location){

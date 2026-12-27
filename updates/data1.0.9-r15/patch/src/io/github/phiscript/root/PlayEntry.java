@@ -50,9 +50,7 @@ public final class PlayEntry {
     public static void select(Activity a,int index){
         if(index==1||index==4){GameLaunch.phira(a,index==4,false);return;}
         ModeRouting.select(new AppSettings(a),index);HomeScreen.refresh(a);
-        if(index==5)RootPanel.message(a,tr("课题连续校准"),UiDesign.words(
-            "请先在曲库准备三首课题谱面的触点。进入游戏课题选曲界面后启动打谱，等待通道就绪，再开始第一首。每首会重新识别曲名、难度并校准。",
-            "Prepare touches for all three course charts in the library. Open the course selection screen, start playback in the app and wait for input to be ready before starting the first song. The app recognizes and calibrates each song separately."));
+        if(index==5)CourseSetup.open(a);
     }
     public static String label(Activity a){return ModeRouting.label(new AppSettings(a));}
 
@@ -70,7 +68,12 @@ public final class PlayEntry {
         AppSettings prefs=new AppSettings(a);
         if(ModeRouting.needsPhigros(prefs)&&RuntimeState.INSTANCE.getLibrary()==null){RootPanel.message(a,tr("缺少谱库"),tr("请先导入 Phigros 谱库再开启自动检测。"));return true;}
         if(!preview&&ModeRouting.kind(prefs)==ModeRouting.Kind.PHIGROS_MANUAL&&!io.github.phiscript.assets.SessionChartSource.hasManual(a,RuntimeState.INSTANCE.getLibrary())){RootPanel.choose(a);return true;}
-        return false;
+        return !preview && io.github.phiscript.record.RecordingSettings.beforePlayback(a);
+    }
+    /** Resume the same manual selection or automatic session after Android grants audio. */
+    public static void resumeAfterAudio(Activity a) {
+        if(a.isFinishing() || a.isDestroyed() || RootPanel.blocked(a))return;
+        AutoEntry.launch(a,false);
     }
     public static PhiraLibrary importPhira(Context c,List<Uri> files){
         try(PhiraImportControl.Session session=PhiraImportControl.begin()){

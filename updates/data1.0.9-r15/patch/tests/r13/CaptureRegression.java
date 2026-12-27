@@ -20,6 +20,17 @@ public class CaptureRegression{
         CaptureVideo.image(c,new Image(1,1));Handler.until(2300);ok(BitmapVideoEncoder.pts.size()==67);
         AppSettings.enabled=true;CaptureVideo.begin(c);CaptureVideo.playing();BitmapVideoEncoder.fail=true;
         CaptureVideo.image(c,new Image(1,4));Handler.until(2301);CaptureVideo.stop(c);ok(!BitmapVideoEncoder.saved&&Bitmap.live==0&&HandlerThread.closed==2);
-        System.out.println("PASS final APK capture coordinator: real frame ingress, 60Hz timestamps, source updates and holds, two reusable buffers, exact-owner and foreground gates, disabled capture, cleanup and encoder failure.");
+        BitmapVideoEncoder.fail=false;
+        int before=BitmapVideoEncoder.audioStarts;
+        CaptureVideo.begin(c);Object token=CaptureVideo.beginCourse();
+        for(int f=0;f<3;f++){
+            CaptureVideo.playing();CaptureVideo.image(c,new Image(1000000+f*100000000L,f));
+            Handler.until(2400+100*f);CaptureVideo.finished();
+            ok(Bitmap.live>0 && BitmapVideoEncoder.audioStarts==before+1);
+        }
+        CaptureVideo.endCourse(new Object());Handler.until(2700);ok(Bitmap.live>0);
+        CaptureVideo.endCourse(token);Handler.until(2800);ok(Bitmap.live==0 && BitmapVideoEncoder.saved);
+        CaptureVideo.stop(c);
+        System.out.println("PASS final APK capture coordinator: real frame ingress, 60Hz timestamps, source updates and holds, two reusable buffers, exact-owner and foreground gates, disabled capture, cleanup encoder failure and one recording across three course songs.");
     }
 }

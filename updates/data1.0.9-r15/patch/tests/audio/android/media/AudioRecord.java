@@ -6,7 +6,7 @@ import java.nio.ByteOrder;
 /** Non-blocking direct PCM fixture, including a short read and a would-block interval. */
 public class AudioRecord {
     public static final int READ_NON_BLOCKING = 1, SUCCESS = 0;
-    public int channels;
+    public int channels,rate=48000;
     public boolean silent;
     public long firstFrameNs, frames;
     public Runnable stop;
@@ -26,7 +26,7 @@ public class AudioRecord {
     public int getTimestamp(AudioTimestamp stamp, int clock) {
         if (clock != AudioTimestamp.TIMEBASE_MONOTONIC) throw new AssertionError("timestamp base");
         stamp.framePosition = frames;
-        stamp.nanoTime = firstFrameNs + frames * 1000000000L / 48000;
+        stamp.nanoTime = firstFrameNs + frames * 1000000000L / rate;
         return SUCCESS;
     }
 }

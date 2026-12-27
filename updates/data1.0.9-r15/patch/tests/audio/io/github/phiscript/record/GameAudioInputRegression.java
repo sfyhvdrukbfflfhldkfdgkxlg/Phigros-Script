@@ -23,13 +23,15 @@ public class GameAudioInputRegression {
         field.setAccessible(true);
         return field.get(session);
     }
-    private static void run(int channels, boolean silent, int publishResult) throws Exception {
+    private static void run(int rate, int channels, boolean silent, int publishResult) throws Exception {
         long epoch = 9000000000L;
         Constructor<GameRecordingAudio> constructor = GameRecordingAudio.class.getDeclaredConstructor(
                 Context.class, MediaProjection.class, long.class, int.class);
         constructor.setAccessible(true);
         GameRecordingAudio session = constructor.newInstance(new Context(), null, epoch, 10001);
-        AudioRecord capture = new AudioRecord(); capture.channels = channels;
+        AudioRecord capture = new AudioRecord(); capture.channels = channels; capture.rate = rate;
+        Field sampleRate = GameRecordingAudio.class.getDeclaredField("sampleRate");
+        sampleRate.setAccessible(true); sampleRate.setInt(session, rate);
         capture.silent = silent; capture.firstFrameNs = epoch + 200000000;
         capture.stop = session::stopCapture;
         FileDescriptor output = new FileDescriptor();
@@ -46,7 +48,7 @@ public class GameAudioInputRegression {
             if (samples.size() != frames.length) throw new AssertionError("unexpected sample count");
             for (int i = 0; i < frames.length; i++) {
                 Sample sample = samples.get(i);
-                if (sample.pts != submitted * 1000000 / 48000 || sample.data.length != frames[i] * 2 * channels)
+                if (sample.pts != submitted * 1000000 / rate || sample.data.length != frames[i] * 2 * channels)
                     throw new AssertionError("short read or channel count disrupted frame clock");
                 submitted += frames[i];
             }
@@ -82,7 +84,14 @@ public class GameAudioInputRegression {
         }
     }
     public static void main(String[] args) throws Exception {
-        run(2, false, 1); run(1, false, 0); run(2, false, -1); run(2, true, 1);
-        System.out.println("PASS game capture PCM: mono/stereo, short reads, hardware clock offset, EOS, silence and original video recovery on MediaStore publication failure");
+        for (int rate : new int[]{44100,48000}) {
+            run(rate, 2, false, 1); run(rate, 1, false, 1);
+            run(rate, 1, false, 0); run(rate, 2, false, -1); run(rate, 2, true, 1);
+        }
+        if (GameRecordingAudio.audioOffset(50_000_000_000L, 0, 48000, 5_000_000_000L, 10000)!=-1
+                || GameRecordingAudio.audioOffset(9_000_000_000L, Long.MAX_VALUE, 48000, 5_000_000_000L, 10000)!=-1
+                || GameRecordingAudio.audioOffset(9_000_000_000L, -1, 48000, 5_000_000_000L, 10000)!=-1)
+            throw new AssertionError("unusable hardware timestamps accepted");
+        System.out.println("PASS game capture PCM: 44.1/48 kHz mono/stereo, heap codec, short reads, hardware clock offset, EOS, silence and original video recovery on MediaStore publication failure");
     }
 }

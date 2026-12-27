@@ -34,7 +34,7 @@ final class GameAudioMuxer {
             MediaFormat audioFormat=select(sound,"audio/mp4a-latm");
             long firstVideo=picture.getSampleTime(),firstAudio=sound.getSampleTime();
             long duration=videoFormat.containsKey(MediaFormat.KEY_DURATION)?videoFormat.getLong(MediaFormat.KEY_DURATION):0;
-            if(firstVideo<0 || firstAudio<0 || audioOffsetUs<0 || duration<=audioOffsetUs)
+            if(firstVideo<0 || firstAudio<0 || audioOffsetUs<0 || (duration>0 && duration<=audioOffsetUs))
                 throw new IOException("The audio and video timelines do not overlap");
             output=new MediaMuxer(destination,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             if(videoFormat.containsKey(MediaFormat.KEY_ROTATION))output.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION));
@@ -43,10 +43,15 @@ final class GameAudioMuxer {
             ByteBuffer data=ByteBuffer.allocateDirect(256*1024);
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             boolean hasAudio=false;
+            long lastVideo=-1,frameUs=33333;
             for(;;){
                 long videoTime=picture.getSampleTime(),audioTime=sound.getSampleTime();
                 long audioPts=audioTime-firstAudio+audioOffsetUs;
-                boolean canWriteAudio=audioTime>=0 && audioPts<duration;
+                // Some surface encoders omit duration. While both tracks are
+                // open, write audio only up to the next picture. At EOF use
+                // the final observed frame interval, without scanning twice.
+                long limit=duration>0 ? duration : videoTime>=0 ? videoTime-firstVideo : lastVideo+frameUs;
+                boolean canWriteAudio=audioTime>=0 && audioPts<limit;
                 if(videoTime<0 && !canWriteAudio)break;
                 boolean useAudio=canWriteAudio && (videoTime<0 || audioPts<videoTime-firstVideo);
                 MediaExtractor source=useAudio?sound:picture;
@@ -60,6 +65,11 @@ final class GameAudioMuxer {
                 info.set(0,size,useAudio?audioPts:videoTime-firstVideo,flags);
                 output.writeSampleData(useAudio?a:v,data,info);
                 if(useAudio)hasAudio=true;
+                else {
+                    long relative=videoTime-firstVideo;
+                    if(lastVideo>=0 && relative>lastVideo)frameUs=Math.min(100000,relative-lastVideo);
+                    lastVideo=relative;
+                }
                 source.advance();
             }
             if(!hasAudio)throw new IOException("No audio sample fits the recording");

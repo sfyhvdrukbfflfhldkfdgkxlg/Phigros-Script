@@ -66,6 +66,10 @@ public final class GameAudioMuxerRegression {
         verifyPackets(v, video, 0); verifyPackets(a, audio, 20000);
         int count = audio.samples.size();
         check(count >= 3 && count < a.samples.size() && audio.samples.get(count-1).pts < 100000, "failed to trim audio to video");
+        v.format.durationUs = 0;
+        List<Track> inferred = merge(v, a, 20000);
+        check(find(inferred,a.format.mime).samples.size()==count, "missing video duration dropped audio");
+        v.format.durationUs = 100000;
         boolean threw = false;
         MediaMuxer.injectFailure = true;
         try { merge(v, a, 0); } catch (Exception expected) { threw = true; }

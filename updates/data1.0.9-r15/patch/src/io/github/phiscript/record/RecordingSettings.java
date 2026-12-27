@@ -26,6 +26,32 @@ import io.github.phiscript.root.UiDesign;
 /** Solid-card video resolution, frame rate and internal game-audio recording settings dialog. */
 public final class RecordingSettings {
     private static final int AUDIO_REQUEST = 0x4a71;
+    private static final int START_AUDIO_REQUEST = 0x4a72;
+    private static java.lang.ref.WeakReference<Activity> pending=new java.lang.ref.WeakReference<>(null);
+
+    /** Never start projection before a requested audio permission is resolved.
+     * Explicit silent choices, recognition previews and non-recorded runs are untouched. */
+    public static boolean beforePlayback(Activity a){
+        if(Build.VERSION.SDK_INT<29 || !new io.github.phiscript.AppSettings(a).flag("recording_on_play",true)
+                || !RecordingPreferences.gameAudioEnabled(a) || granted(a))return false;
+        if(pending.get()==a)return true;
+        UiDesign.show(UiDesign.dialog(a,words("录制游戏声音","Record game audio"))
+                .setMessage(words("游戏内录需要 Android 的录音权限。仅采集当前游戏允许共享的声音，麦克风保持关闭。选择仅录画面后，可在「画质与声音」重新开启。",
+                        "Android requires audio permission for playback capture. Only audio shared by this game is recorded. The microphone stays off. You can change this later in Video & audio."))
+                .setNegativeButton(words("取消","Cancel"),null)
+                .setNeutralButton(words("仅录画面","Video only"),(d,w)->startSilent(a))
+                .setPositiveButton(words("授权内录","Allow audio"),(d,w)->{
+                    pending=new java.lang.ref.WeakReference<>(a);
+                    a.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},START_AUDIO_REQUEST);
+                }).create());
+        return true;
+    }
+
+    private static void startSilent(Activity a){
+        RecordingPreferences.setGameAudio(a,false);
+        HomeScreen.refresh(a);
+        io.github.phiscript.root.PlayEntry.resumeAfterAudio(a);
+    }
 
     private RecordingSettings() {}
 
@@ -108,6 +134,25 @@ public final class RecordingSettings {
     }
 
     public static boolean onPermissionResult(Activity activity, int code) {
+        if (code == START_AUDIO_REQUEST) {
+            if(pending.get()!=activity)return true;
+            pending.clear();
+            if(activity.isFinishing()||activity.isDestroyed())return true;
+            HomeScreen.refresh(activity);
+            if(granted(activity)){
+                activity.getWindow().getDecorView().post(()->io.github.phiscript.root.PlayEntry.resumeAfterAudio(activity));
+            }else{
+                UiDesign.show(UiDesign.dialog(activity,words("尚未获得游戏声音权限","Audio permission is missing"))
+                        .setMessage(words("可以在系统设置中允许录音后重新开始，或选择仅录画面。",
+                                "Allow audio recording in system settings and restart, or choose video only."))
+                        .setNegativeButton(words("取消","Cancel"),null)
+                        .setNeutralButton(words("仅录画面","Video only"),(d,w)->startSilent(activity))
+                        .setPositiveButton(words("系统设置","Settings"),(d,w)->activity.startActivity(
+                                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:"+activity.getPackageName())))).create());
+            }
+            return true;
+        }
         if (code != AUDIO_REQUEST) return false;
         HomeScreen.refresh(activity);
         if (granted(activity)) saved(activity);

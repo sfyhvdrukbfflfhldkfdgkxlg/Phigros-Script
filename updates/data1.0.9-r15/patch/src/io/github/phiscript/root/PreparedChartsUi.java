@@ -167,6 +167,15 @@ public final class PreparedChartsUi {
 
     private static void start(Activity a, ChartLibrary selectedLibrary, ChartLocation selected,
                               String label, PhiraLibrary phira, PhiraEntry imported) {
+        start(a, selectedLibrary, selected, label, phira, imported, null);
+    }
+
+    static void course(Activity a, ChartLibrary library, ChartLocation[] picks) {
+        start(a, library, null, UiDesign.words("检查课题触点…", "Checking course touches…"), null, null, picks);
+    }
+
+    private static void start(Activity a, ChartLibrary selectedLibrary, ChartLocation selected,
+                              String label, PhiraLibrary phira, PhiraEntry imported, ChartLocation[] course) {
         if (RootPanel.blocked(a) || !busy.compareAndSet(false, true)) return;
         AtomicBoolean stop = new AtomicBoolean();
         TextView[] statusView = new TextView[1];
@@ -194,7 +203,21 @@ public final class PreparedChartsUi {
                     throw new java.util.concurrent.CancellationException(tr("已取消"));
                 }
                 int count = 0;
-                if (imported != null) {
+                if (course != null) {
+                    java.util.Map<String,ChartLocation> charts = CourseSetup.unique(course);
+                    for (ChartLocation item : charts.values()) {
+                        if (stop.get()) throw new java.util.concurrent.CancellationException(tr("已取消"));
+                        if (RuntimeState.INSTANCE.getLibrary() != selectedLibrary) throw ExternalCharts.selectionChanged();
+                        String title = item.getSongId() + " / " + item.getDifficulty();
+                        progress(a, dialog, statusView[0], stop, (count + 1) + " / " + charts.size() + "\n" + title);
+                        try {
+                            ExternalCharts.importSelected(a, selectedLibrary, item.getSongId(), item.getDifficulty(), stop);
+                        } catch (Exception failure) {
+                            throw new IllegalStateException(title + "\n" + failure.getMessage(), failure);
+                        }
+                        count++;
+                    }
+                } else if (imported != null) {
                     PreparedChartStore.preparePhira(a, phira, imported, stop);
                     count = 1;
                 } else if (selected != null) {
@@ -225,7 +248,10 @@ public final class PreparedChartsUi {
                             UiDesign.words("正在准备已缓存的下载…", "Preparing cached downloads…"));
                     count += ExternalCharts.prepareCached(a, stop);
                 }
-                result = String.format(Locale.ROOT,
+                result = course != null ? UiDesign.words(
+                        "三首课题曲的触点已就绪。请在课题选曲页启动打谱，等待通道就绪后开始第一首。重复选择的难度只准备一次。",
+                        "All three songs are ready. Start detection on the course selection screen and wait for readiness before playing. Duplicate selections were prepared once.")
+                        : String.format(Locale.ROOT,
                         UiDesign.words("已完成 %d 张谱面的触点预计算。", "Touch coordinates prepared for %d charts."), count);
             } catch (Exception e) {
                 result = stop.get() || Thread.currentThread().isInterrupted()

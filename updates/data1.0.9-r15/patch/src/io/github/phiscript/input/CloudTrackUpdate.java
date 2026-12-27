@@ -1,7 +1,6 @@
 package io.github.phiscript.input;
 
 import android.content.Context;
-import io.github.phiscript.RuntimeState;
 import io.github.phiscript.root.UiDesign;
 import java.io.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,25 +29,43 @@ final class CloudTrackUpdate extends InputStream {
             io.github.phiscript.engine.Viewport destination, TouchBounds bounds, AtomicBoolean cancel)
             throws IOException {
         if(!key.matches("[0-9a-f]{64}"))throw invalid();
-        InputStream file;
-        try{file=context.getAssets().open("touch-v10/"+key+".gz");}
-        catch(FileNotFoundException missing){
-            // The 4.2.0 v5 shards already contain complete gesture-clearance-v10
-            // tracks. Newer APKs intentionally omit the legacy per-chart delta
-            // assets, so consume the cloud track directly when that asset is
-            // absent. Older releases still take the delta path below.
-            RuntimeState.INSTANCE.log(UiDesign.words(
-                    "云端谱面已是完整 v10 触点，跳过旧增量文件。",
-                    "The cloud chart already contains a complete v10 track. Skipping the legacy delta."));
+        // Decide by the signed member header. A complete portable track must
+        // never touch AssetManager, even if an obsolete delta happens to exist.
+        if (portable(original, size, key)) {
             return PreparedTrajectory.readCloud(chart,profile,reference,full,original,size,
                     key,destination,bounds,cancel);
         }
+        InputStream file;
+        try { file=context.getAssets().open("touch-v10/"+key+".gz"); }
+        catch (FileNotFoundException absent) { throw invalid(); }
         try(InputStream deltaFile=file;
                 DataInputStream delta=new DataInputStream(new BufferedInputStream(new GZIPInputStream(deltaFile,16384),16384))){
             CloudTrackUpdate update=new CloudTrackUpdate(original,size,delta,cancel);
             return PreparedTrajectory.readCloud(chart,profile,reference,full,update,update.length,
                     key,destination,bounds,cancel);
         }
+    }
+
+    private static boolean portable(DataInputStream source,int length,String fingerprint) throws IOException {
+        // installCloud wraps the decompressed archive in BufferedInputStream.
+        // Bound both UTF fields before reading them. The full decoder verifies
+        // geometry, event bounds, checksums and the gzip trailer after reset.
+        if (!source.markSupported() || length < 76) throw invalid();
+        source.mark(512);
+        try {
+            if (source.readInt()!=PreparedTrajectory.MAGIC
+                    || source.readInt()!=PreparedTrajectory.VERSION
+                    || source.readUnsignedShort()!=64) throw invalid();
+            byte[] id=new byte[64];
+            source.readFully(id);
+            if (!fingerprint.equals(new String(id, java.nio.charset.StandardCharsets.US_ASCII))) throw invalid();
+            int count=source.readUnsignedShort();
+            if (count<1 || count>384 || 76+count>length-32) throw invalid();
+            byte[] settings=new byte[count];
+            source.readFully(settings);
+            return PreparedChartStore.PORTABLE_SETTINGS.equals(
+                    new String(settings,java.nio.charset.StandardCharsets.US_ASCII));
+        } finally { source.reset(); }
     }
 
     CloudTrackUpdate(DataInputStream original,int size,DataInputStream delta,AtomicBoolean cancel)throws IOException{
